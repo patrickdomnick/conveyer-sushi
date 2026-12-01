@@ -1,0 +1,28 @@
+{
+  "name": "Conveyor Sushi",
+  "short_name": "Conveyor Sushi",
+  "description": "Raytraced Kaiten-Zushi conveyor-belt logic puzzle",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1c130d",
+  "theme_color": "#1c130d",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

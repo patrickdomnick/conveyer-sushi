@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Conveyor Sushi — Kaiten-Zushi Puzzle</title>
+    <meta name="theme-color" content="#1c130d" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Conveyor Sushi" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Conveyor Sushi 3D Puzzle Board"></canvas>
+
+      <header class="hud-top">
+        <div class="hud-brand">
+          <span class="hud-title">Conveyor Sushi</span>
+          <span class="hud-sub">Kaiten Classic · 9×9</span>
+        </div>
+        <div class="hud-stats">
+          <div class="hud-pill" aria-label="Completed stations">
+            <span class="hud-pill-label">Plates</span>
+            <span id="hud-progress">0 / 23</span>
+          </div>
+          <div class="hud-pill" aria-label="Moves">
+            <span class="hud-pill-label">Moves</span>
+            <span id="hud-moves">0</span>
+          </div>
+          <button id="btn-mute" class="hud-icon-btn" type="button" aria-label="Toggle sound" aria-pressed="false">
+            🔊
+          </button>
+        </div>
+      </header>
+
+      <div id="hud-alert" class="hud-alert" role="status" aria-live="polite"></div>
+
+      <footer class="hud-bottom">
+        <div class="hud-hint-line">Swipe or tap stations · Tap a belt to double or clear</div>
+        <div class="hud-dock">
+          <button id="btn-undo" class="dock-btn" type="button" disabled>Undo</button>
+          <button id="btn-reset" class="dock-btn" type="button">Reset</button>
+        </div>
+      </footer>
+
+      <section id="victory-sheet" class="victory-sheet" hidden aria-label="Kitchen Complete">
+        <div class="victory-card">
+          <span class="victory-badge">Order Up!</span>
+          <h2 class="victory-title">Kitchen Connected</h2>
+          <p class="victory-sub">All 23 stations linked on one smooth kaiten belt.</p>
+          <div class="victory-metrics">
+            <div class="victory-stat">
+              <span id="victory-moves" class="victory-stat-val">0</span>
+              <span class="victory-stat-lbl">Moves</span>
+            </div>
+            <div class="victory-stat">
+              <span id="victory-undos" class="victory-stat-val">0</span>
+              <span class="victory-stat-lbl">Undos</span>
+            </div>
+            <div class="victory-stat">
+              <span id="victory-time" class="victory-stat-val">0:00</span>
+              <span class="victory-stat-lbl">Time</span>
+            </div>
+          </div>
+          <button id="btn-play-again" class="primary-btn" type="button">Play Again</button>
+        </div>
+      </section>
+
+      <div id="webgpu-fallback" class="fallback" hidden>
+        <div class="fallback-card">
+          <h1>WebGPU Required</h1>
+          <p>Conveyor Sushi renders in real time using WebGPU. Open in iOS Safari 26+ or a WebGPU-enabled browser.</p>
+          <p class="fallback-detail"></p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
