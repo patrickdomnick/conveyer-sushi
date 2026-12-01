@@ -2,7 +2,7 @@
 /**
  * Fast fail-early contract & pitfall guard (< 100ms).
  * Catches Go <-> TypeScript <-> WGSL SceneData ABI drift, WGSL reserved keywords,
- * double-gamma regressions, and broken relative PWA paths BEFORE build/E2E!
+ * double-gamma regressions, 4-theme parity, and broken relative PWA paths BEFORE build/E2E!
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,15 +29,17 @@ function extractConst(src, name) {
 
 const goHeader = extractConst(goEngine, 'SceneHeaderFloats');
 const goPalColors = extractConst(goThemes, 'ThemePaletteColors');
+const goThemeCount = extractConst(goThemes, 'ThemeCount');
 const goMaxNodes = extractConst(goEngine, 'MaxNodes');
 const goMaxEdges = extractConst(goEngine, 'MaxEdges');
-const goMaxSushi = extractConst(goEngine, 'MaxSushi');
+const goMaxProps = extractConst(goEngine, 'MaxProps');
+const goMaxTravelers = extractConst(goEngine, 'MaxTravelers');
 
-if ([goHeader, goPalColors, goMaxNodes, goMaxEdges, goMaxSushi].some((v) => v === null)) {
-  errors.push('ABI check failed: could not parse all Go scene layout constants from sim/engine.go.');
+if ([goHeader, goPalColors, goThemeCount, goMaxNodes, goMaxEdges, goMaxProps, goMaxTravelers].some((v) => v === null)) {
+  errors.push('ABI check failed: could not parse all Go scene layout constants from sim/.');
 } else {
   const goSceneFloats =
-    goHeader + goPalColors * 4 + (goMaxNodes + goMaxEdges + goMaxSushi) * 8;
+    goHeader + goPalColors * 4 + (goMaxNodes + goMaxEdges + goMaxProps + goMaxTravelers) * 8;
 
   const tsBufMatch = tsMain.match(/SCENE_BUFFER_BYTES\s*=\s*(\d+)\s*\*\s*4/);
   if (!tsBufMatch) {
@@ -64,7 +66,7 @@ if ([goHeader, goPalColors, goMaxNodes, goMaxEdges, goMaxSushi].some((v) => v ==
         wgslFloats += 4;
       } else {
         const arrVec4 = line.match(/:\s*array<vec4<f32>,\s*(\d+)>/);
-        const arrItem = line.match(/:\s*array<(?:NodeItem|EdgeItem|SushiItem),\s*(\d+)>/);
+        const arrItem = line.match(/:\s*array<(?:NodeItem|EdgeItem|PropItem|TravelerItem),\s*(\d+)>/);
         if (arrVec4) wgslFloats += 4 * Number(arrVec4[1]);
         else if (arrItem) wgslFloats += 8 * Number(arrItem[1]);
       }
@@ -74,6 +76,10 @@ if ([goHeader, goPalColors, goMaxNodes, goMaxEdges, goMaxSushi].some((v) => v ==
         `ABI mismatch: sim/engine.go packs ${goSceneFloats} floats, but raytrace.wgsl SceneData sums to ${wgslFloats} floats.`,
       );
     }
+  }
+
+  if (goThemeCount !== 4) {
+    errors.push(`Theme guard: expected ThemeCount = 4 in sim/themes.go, got ${goThemeCount}.`);
   }
 }
 
@@ -116,7 +122,7 @@ if (!/fn\s+toLinear\s*\(/.test(wgslNoComments) || !/toLinear\s*\(/.test(wgslNoCo
 }
 
 // ---------------------------------------------------------------------------
-// 3. GitHub Pages Subpath Portability Guard (base: './' & relative assets)
+// 3. GitHub Pages Subpath Portability & PWA Guard
 // ---------------------------------------------------------------------------
 const viteConfig = readText('vite.config.ts');
 if (!/base:\s*['"]\.\/['"]/.test(viteConfig)) {
@@ -140,19 +146,6 @@ if (!/CACHE_NAME\s*=\s*['"]conveyor-sushi-v\d+['"]/.test(swJs)) {
   errors.push('PWA guard: public/sw.js must define versioned CACHE_NAME (conveyor-sushi-vN).');
 }
 
-// ---------------------------------------------------------------------------
-// 4. Data-Driven Level Catalog Sanity Guard (public/levels.json)
-// ---------------------------------------------------------------------------
-const levelsJson = JSON.parse(readText('public/levels.json'));
-if (!Array.isArray(levelsJson.levels) || levelsJson.levels.length < 1) {
-  errors.push('Level catalog guard: public/levels.json must contain at least 1 level.');
-} else {
-  const lv0 = levelsJson.levels[0];
-  if (lv0.cols !== 9 || lv0.rows !== 9 || !Array.isArray(lv0.nodes) || lv0.nodes.length !== 23) {
-    errors.push('Level catalog guard: Level 0 must be the 9x9, 23-node reference Kaiten Classic puzzle.');
-  }
-}
-
 if (errors.length > 0) {
   console.error('Contract guard FAILED:');
   for (const err of errors) {
@@ -161,4 +154,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log('✓ Contract guard passed (Go/TS/WGSL ABI parity, WGSL keywords, linear PBR, PWA subpath & levels.json catalog)');
+console.log('✓ Contract guard passed (1920-float Go/TS/WGSL ABI parity, 4 themes, WGSL keywords, linear PBR & PWA subpath)');

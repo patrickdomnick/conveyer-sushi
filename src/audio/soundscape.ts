@@ -1,6 +1,5 @@
 /**
- * Zero-asset procedural Web Audio soundscape & subtle iOS Taptic feedback for Conveyor Sushi.
- * Synthesizes warm wooden hyoshigi clacks, ceramic chimes, and Japanese Yo pentatonic flourishes.
+ * Zero-asset procedural Web Audio soundscape & iOS Taptic Engine switch feedback.
  */
 
 const YO_PENTATONIC_HZ = [293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
@@ -8,18 +7,21 @@ const YO_PENTATONIC_HZ = [293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 
 export interface AudioDiagnostics {
   notesScheduled: number;
   muted: boolean;
+  haptics: boolean;
 }
 
 export class SushiSoundscape {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private hapticsEnabled = true;
   private notesScheduled = 0;
   private satisfyStep = 0;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
     if (!this.ctx) {
-      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const Ctor =
+        window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctor) return null;
       this.ctx = new Ctor();
     }
@@ -41,13 +43,27 @@ export class SushiSoundscape {
     return this.muted;
   }
 
+  setHapticsEnabled(enabled: boolean): void {
+    this.hapticsEnabled = enabled;
+  }
+
+  isHapticsEnabled(): boolean {
+    return this.hapticsEnabled;
+  }
+
   private haptic(ms: number | number[]): void {
+    if (!this.hapticsEnabled) return;
     try {
+      // iOS 26.5+ native Taptic click via switch input
+      const sw = document.getElementById('ios-haptic-switch') as HTMLInputElement | null;
+      if (sw) {
+        sw.checked = !sw.checked;
+      }
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate(ms);
       }
     } catch {
-      // Unsupported on Safari desktop / restricted contexts
+      // Unsupported on desktop browsers
     }
   }
 
@@ -80,39 +96,33 @@ export class SushiSoundscape {
     osc.stop(now + dur + 0.02);
   }
 
-  /** Crisp wooden/ceramic click when laying a single conveyor belt */
   playPlace(): void {
     this.playTone(420, 0.075, 0.14, 'triangle', 0, 560);
     this.playTone(880, 0.045, 0.06, 'sine', 0.005, 1120);
     this.haptic(8);
   }
 
-  /** Richer double-lock wooden clack when upgrading to twin parallel conveyor belts */
   playDouble(): void {
     this.playTone(520, 0.08, 0.14, 'triangle', 0, 680);
     this.playTone(660, 0.09, 0.12, 'triangle', 0.055, 840);
     this.haptic([8, 28, 10]);
   }
 
-  /** Soft descending slide when removing a belt */
   playRemove(): void {
     this.playTone(460, 0.09, 0.11, 'sine', 0, 260);
     this.haptic(6);
   }
 
-  /** Subtle ceramic tap when selecting a station */
   playSelect(): void {
     this.playTone(640, 0.04, 0.06, 'sine', 0, 720);
   }
 
-  /** Muted wooden thud when crossing or capacity guardrail rejects an action */
   playBlocked(): void {
     this.playTone(175, 0.11, 0.16, 'triangle', 0, 110);
-    this.playTone(130, 0.10, 0.10, 'sine', 0.04, 95);
+    this.playTone(130, 0.1, 0.1, 'sine', 0.04, 95);
     this.haptic([14, 24, 14]);
   }
 
-  /** Warm koto/ceramic chime when a station hits 0 remaining */
   playSatisfy(): void {
     const freq = YO_PENTATONIC_HZ[this.satisfyStep % YO_PENTATONIC_HZ.length];
     this.satisfyStep++;
@@ -120,13 +130,11 @@ export class SushiSoundscape {
     this.playTone(freq * 2, 0.16, 0.045, 'triangle', 0.03);
   }
 
-  /** Gentle rewind click on Undo */
   playUndo(): void {
-    this.playTone(390, 0.07, 0.10, 'triangle', 0, 310);
+    this.playTone(390, 0.07, 0.1, 'triangle', 0, 310);
     this.haptic(6);
   }
 
-  /** Celebratory Japanese Yo pentatonic arpeggio when all 23 stations link into 1 network */
   playComplete(): void {
     const chord = [293.66, 392.0, 440.0, 587.33, 659.25, 880.0];
     chord.forEach((f, idx) => {
@@ -140,6 +148,7 @@ export class SushiSoundscape {
     return {
       notesScheduled: this.notesScheduled,
       muted: this.muted,
+      haptics: this.hapticsEnabled,
     };
   }
 }

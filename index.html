@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>Conveyor Sushi — Kaiten-Zushi Puzzle</title>
+    <title>Conveyor Sushi — Chill Raytraced Link Puzzle</title>
     <meta name="theme-color" content="#1c130d" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -16,66 +16,221 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   </head>
   <body>
-    <div id="app">
+    <div id="app" data-screen="menu">
       <canvas id="game-canvas" aria-label="Conveyor Sushi 3D Puzzle Board"></canvas>
 
-      <header class="hud-top">
-        <div class="hud-brand">
-          <span class="hud-title">Conveyor Sushi</span>
-          <span class="hud-sub">Kaiten Classic · 9×9</span>
+      <!-- iOS 26.5+ Native Taptic Engine Switch -->
+      <input id="ios-haptic-switch" class="ios-haptic-switch" type="checkbox" switch aria-hidden="true" tabindex="-1" />
+
+      <!-- =============================================================== -->
+      <!-- 4-ROW START MENU (Floating over live raytraced 3D scene)        -->
+      <!-- =============================================================== -->
+      <section id="overlay-start-menu" class="start-menu" role="dialog" aria-label="Main Menu">
+        <div class="start-top-bar">
+          <span class="start-chill-badge">100% CHILL · NO TIMERS</span>
+          <button id="btn-menu-settings" class="hud-icon-btn" type="button" aria-label="Settings and Rules">⚙</button>
+        </div>
+
+        <div class="start-hero">
+          <p class="start-eyebrow">RAYTRACED CONVEYOR PUZZLE</p>
+          <h1 class="start-title">Conveyor Sushi</h1>
+          <div id="menu-progress-pill" class="chapter-badge-pill">4 WORLDS · 0 / 40 COMPLETED</div>
+        </div>
+
+        <div class="start-modes" aria-label="Game Modes">
+          <!-- Row 1: Primary Campaign Hero CTA -->
+          <button id="btn-mode-continue" class="mode-btn mode-btn-primary" type="button">
+            <span id="menu-continue-badge" class="mode-btn-badge">HINOKI KITCHEN · LEVEL 1 OF 40</span>
+            <span id="menu-continue-title" class="mode-btn-main">Play First Bite</span>
+            <span id="menu-continue-sub" class="mode-btn-sub">5×5 · Wood + Sushi</span>
+          </button>
+
+          <!-- Row 2: Map of the Day + Daily Archive -->
+          <div class="mode-btn-grid">
+            <button id="btn-mode-daily" class="mode-btn mode-btn-gold mode-btn-compact" type="button">
+              <span class="mode-btn-badge">TODAY</span>
+              <span class="mode-btn-main">Map of the Day</span>
+              <span id="menu-daily-sub" class="mode-btn-sub">Fresh daily map</span>
+            </button>
+            <button id="btn-mode-daily-archive" class="mode-btn mode-btn-surface mode-btn-compact" type="button">
+              <span class="mode-btn-badge">ARCHIVE</span>
+              <span class="mode-btn-main">Past Dailies</span>
+              <span id="menu-daily-archive-sub" class="mode-btn-sub">0 completed</span>
+            </button>
+          </div>
+
+          <!-- Row 3: Random Studio + Custom Sandbox -->
+          <div class="mode-btn-grid">
+            <button id="btn-mode-random" class="mode-btn mode-btn-water mode-btn-compact" type="button">
+              <span class="mode-btn-badge">SEEDED</span>
+              <span class="mode-btn-main">Random</span>
+              <span class="mode-btn-sub">Size, theme &amp; seed</span>
+            </button>
+            <button id="btn-mode-custom" class="mode-btn mode-btn-factory mode-btn-compact" type="button">
+              <span class="mode-btn-badge">SANDBOX</span>
+              <span class="mode-btn-main">Custom</span>
+              <span class="mode-btn-sub">5×5–10×10 · Mechanics</span>
+            </button>
+          </div>
+
+          <!-- Row 4: Full Campaign Level Select -->
+          <button id="btn-mode-campaign" class="mode-btn-bar" type="button">
+            <span>✦ Campaign Worlds &amp; Level Select (40 Levels)</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- 100% CHILL GAMEPLAY HUD (No points, no timers, no score)        -->
+      <!-- =============================================================== -->
+      <header id="hud-top" class="hud-top" hidden>
+        <div class="hud-left">
+          <button id="btn-menu-back" class="hud-icon-btn" type="button" aria-label="Back to Menu">‹</button>
+          <div class="hud-brand">
+            <span id="hud-level-title" class="hud-title">First Bite</span>
+            <span id="hud-level-sub" class="hud-sub">Wood + Sushi · 5×5</span>
+          </div>
         </div>
         <div class="hud-stats">
-          <div class="hud-pill" aria-label="Completed stations">
-            <span class="hud-pill-label">Plates</span>
-            <span id="hud-progress">0 / 23</span>
-          </div>
-          <div class="hud-pill" aria-label="Moves">
-            <span class="hud-pill-label">Moves</span>
-            <span id="hud-moves">0</span>
+          <div class="hud-pill" aria-label="Connected stations">
+            <span class="hud-pill-label">Linked</span>
+            <span id="hud-progress">0 / 8</span>
           </div>
           <button id="btn-mute" class="hud-icon-btn" type="button" aria-label="Toggle sound" aria-pressed="false">
             🔊
           </button>
+          <button id="btn-hud-settings" class="hud-icon-btn" type="button" aria-label="Settings and Rules">⚙</button>
         </div>
       </header>
 
       <div id="hud-alert" class="hud-alert" role="status" aria-live="polite"></div>
 
-      <footer class="hud-bottom">
-        <div class="hud-hint-line">Swipe or tap stations · Tap a belt to double or clear</div>
+      <footer id="hud-bottom" class="hud-bottom" hidden>
+        <div class="hud-hint-line hint-mobile">Swipe or tap stations · Tap track to double or clear</div>
+        <div class="hud-hint-line hint-desktop">Click corridors or drag stations · Right-click clears · Z Undo · R Reset</div>
         <div class="hud-dock">
           <button id="btn-undo" class="dock-btn" type="button" disabled>Undo</button>
           <button id="btn-reset" class="dock-btn" type="button">Reset</button>
         </div>
       </footer>
 
-      <section id="victory-sheet" class="victory-sheet" hidden aria-label="Kitchen Complete">
+      <!-- =============================================================== -->
+      <!-- CHILL VICTORY SHEET (Zero points, zero timer, pure satisfaction) -->
+      <!-- =============================================================== -->
+      <section id="victory-sheet" class="victory-sheet" hidden aria-label="Level Complete">
         <div class="victory-card">
-          <span class="victory-badge">Order Up!</span>
-          <h2 class="victory-title">Kitchen Connected</h2>
-          <p class="victory-sub">All 23 stations linked on one smooth kaiten belt.</p>
-          <div class="victory-metrics">
-            <div class="victory-stat">
-              <span id="victory-moves" class="victory-stat-val">0</span>
-              <span class="victory-stat-lbl">Moves</span>
-            </div>
-            <div class="victory-stat">
-              <span id="victory-undos" class="victory-stat-val">0</span>
-              <span class="victory-stat-lbl">Undos</span>
-            </div>
-            <div class="victory-stat">
-              <span id="victory-time" class="victory-stat-val">0:00</span>
-              <span class="victory-stat-lbl">Time</span>
+          <span class="victory-badge">All Connected</span>
+          <h2 id="victory-title" class="victory-title">Kitchen Connected</h2>
+          <p id="victory-sub" class="victory-sub">Every plate linked on one smooth kaiten belt.</p>
+          <div class="victory-actions">
+            <button id="btn-victory-next" class="primary-btn" type="button">Next Level ›</button>
+            <div class="victory-secondary-row">
+              <button id="btn-victory-replay" class="dock-btn" type="button">Play Again</button>
+              <button id="btn-victory-menu" class="dock-btn" type="button">Menu</button>
             </div>
           </div>
-          <button id="btn-play-again" class="primary-btn" type="button">Play Again</button>
         </div>
       </section>
+
+      <!-- =============================================================== -->
+      <!-- MODAL SHEETS: Campaign, Daily Archive, Random, Custom, Settings -->
+      <!-- =============================================================== -->
+      <div id="sheet-campaign" class="sheet-backdrop" hidden role="dialog" aria-label="Campaign Level Select">
+        <div class="sheet-card sheet-tall">
+          <div class="sheet-header">
+            <h2>Campaign Worlds</h2>
+            <button class="hud-icon-btn" type="button" data-close-sheet aria-label="Close">✕</button>
+          </div>
+          <div id="campaign-world-tabs" class="world-tabs"></div>
+          <p id="campaign-world-desc" class="sheet-sub"></p>
+          <div id="campaign-level-grid" class="level-grid"></div>
+        </div>
+      </div>
+
+      <div id="sheet-daily" class="sheet-backdrop" hidden role="dialog" aria-label="Daily Map Archive">
+        <div class="sheet-card sheet-tall">
+          <div class="sheet-header">
+            <h2>Map of the Day Archive</h2>
+            <button class="hud-icon-btn" type="button" data-close-sheet aria-label="Close">✕</button>
+          </div>
+          <p class="sheet-sub">Every calendar date generates the same chill map for everyone.</p>
+          <div id="daily-archive-list" class="daily-list"></div>
+        </div>
+      </div>
+
+      <div id="sheet-random" class="sheet-backdrop" hidden role="dialog" aria-label="Random Studio">
+        <div class="sheet-card">
+          <div class="sheet-header">
+            <h2>Random Studio</h2>
+            <button class="hud-icon-btn" type="button" data-close-sheet aria-label="Close">✕</button>
+          </div>
+          <label class="field-label">Board Size &amp; Feel</label>
+          <div id="random-diff-group" class="chip-grid"></div>
+          <label class="field-label">Visual Theme</label>
+          <div id="random-theme-group" class="chip-grid"></div>
+          <label class="field-label" for="input-random-seed">Shareable Seed</label>
+          <div class="seed-row">
+            <input id="input-random-seed" class="seed-input" type="text" inputmode="text" placeholder="Any seed or word" />
+            <button id="btn-random-reroll" class="dock-btn" type="button">🎲 New</button>
+          </div>
+          <button id="btn-start-random" class="primary-btn" type="button">Play Random Map</button>
+        </div>
+      </div>
+
+      <div id="sheet-custom" class="sheet-backdrop" hidden role="dialog" aria-label="Custom Sandbox">
+        <div class="sheet-card sheet-tall">
+          <div class="sheet-header">
+            <h2>Custom Sandbox</h2>
+            <button class="hud-icon-btn" type="button" data-close-sheet aria-label="Close">✕</button>
+          </div>
+          <label class="field-label">Grid Size</label>
+          <div id="custom-size-group" class="chip-grid chip-grid-3"></div>
+          <label class="field-label">Visual Theme</label>
+          <div id="custom-theme-group" class="chip-grid"></div>
+          <label class="field-label">Special Mechanics</label>
+          <div id="custom-mech-group" class="chip-grid"></div>
+          <label class="field-label" for="input-custom-seed">Seed</label>
+          <div class="seed-row">
+            <input id="input-custom-seed" class="seed-input" type="text" inputmode="text" placeholder="Custom seed" />
+            <button id="btn-custom-reroll" class="dock-btn" type="button">🎲 New</button>
+          </div>
+          <button id="btn-start-custom" class="primary-btn" type="button">Launch Custom Board</button>
+        </div>
+      </div>
+
+      <div id="sheet-settings" class="sheet-backdrop" hidden role="dialog" aria-label="Settings and Rules">
+        <div class="sheet-card sheet-tall">
+          <div class="sheet-header">
+            <h2>Settings &amp; Rules</h2>
+            <button class="hud-icon-btn" type="button" data-close-sheet aria-label="Close">✕</button>
+          </div>
+          <div class="setting-row">
+            <span>Soundscape</span>
+            <button id="btn-settings-audio" class="chip-btn" type="button">On</button>
+          </div>
+          <div class="setting-row">
+            <span>Touch Haptics</span>
+            <button id="btn-settings-haptics" class="chip-btn" type="button">On</button>
+          </div>
+          <label class="field-label">Visual Theme Override</label>
+          <div id="settings-theme-group" class="chip-grid"></div>
+
+          <label class="field-label">Special Mechanics Legend</label>
+          <ul class="rules-list">
+            <li><strong>Dashed Ring &amp; Number:</strong> Total capacity dashes around rim; center counts remaining tracks needed.</li>
+            <li><strong>∞ Limitless Node:</strong> Accepts any number of tracks (≥ 1 to connect) with no upper cap.</li>
+            <li><strong>🧱 Roadblock:</strong> Blocks line of sight — tracks cannot pass through it.</li>
+            <li><strong>🧭 Limited Ports:</strong> Dark rim bumpers seal closed sides; connect only on open brass notches.</li>
+            <li><strong>🌉 Overpass Bridge:</strong> Allows one horizontal and one vertical track to cross over/under safely.</li>
+            <li><strong>PC Controls:</strong> Click empty corridors or drag stations · Right-click clears · Z Undo · R Reset.</li>
+          </ul>
+        </div>
+      </div>
 
       <div id="webgpu-fallback" class="fallback" hidden>
         <div class="fallback-card">
           <h1>WebGPU Required</h1>
-          <p>Conveyor Sushi renders in real time using WebGPU. Open in iOS Safari 26+ or a WebGPU-enabled browser.</p>
+          <p>Conveyor Sushi renders in real time using WebGPU. Open in iOS Safari 26+ or a WebGPU-enabled desktop browser.</p>
           <p class="fallback-detail"></p>
         </div>
       </div>

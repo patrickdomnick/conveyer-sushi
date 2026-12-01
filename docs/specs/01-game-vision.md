@@ -1,61 +1,85 @@
-# Spec 01 — Conveyor Sushi (*Kaiten-Zushi*) Game Vision & POC Design
+# Spec 01 — Conveyor Sushi v1.0 Game Vision (100% Chill Edition)
 
-- **Status**: `Locked (POC v0.1)`
+- **Status**: `Locked (v1.0)`
 - **Owner**: Patrick Domnick
 - **Last Updated**: 2026-12-01
 
 ---
 
-## 1. Core Fantasy & Aesthetic
+## 1. Core Philosophy: 100% Chill
 
-**Conveyor Sushi** reimagines the classic *Hashiwokakero* ("Fließbänder" / Bridges) logic puzzle as a sunlit, tactile 3D **Kaiten-Zushi (conveyor belt sushi)** counter rendered in real-time WebGPU raytracing.
-
-- **Signature Theme (`themeIndex = 0`: *Hinoki Kaiten*)**:
-  - Warm oiled hinoki cypress counter with smoked walnut frame rails, recessed grid channels, glazed ivory ceramic sushi stations, brushed stainless-steel conveyor tracks with animated slatted belts, and glossy miniature 3D sushi plates (salmon nigiri, tuna maguro, golden tamago, emerald maki) gliding along connected belts.
-  - **Future Theme Seam**: All palette colors live in `sim/themes.go` and upload via `SceneData.pal[8]` into `raytrace.wgsl` so additional themes (e.g., *Gift Factory*, *Neon Izakaya*, *Midnight Ramen*) plug in cleanly without changing rules or shaders.
-
----
-
-## 2. Core Rules (5 Classic *Fließbänder* / Hashiwokakero Rules)
-
-1. **Orthogonal Only**: Conveyor belts connect two stations strictly horizontally or vertically, with no intermediate station between them.
-2. **No Crossings**: Conveyor belts may never cross one another.
-3. **Exact Capacity**: Each station requires an exact total number of connected conveyor belts (`target ∈ 1..8`).
-4. **Up to Twin Belts**: Between any two orthogonally visible stations, there may be `0`, `1` (single), or `2` (parallel twin) conveyor belts.
-5. **Single Connected Network**: Every station in the restaurant must be reachable from every other station in one unified conveyor network.
-
-### Strict Guardrails (Zero Illegal States)
-- **Crossing Block**: Attempting to place a belt across an existing perpendicular belt is rejected immediately with a tactile recoil on the station, a crimson highlight pulse on the blocking belt, and a muted wood thud.
-- **Capacity Block**: Attempting to add a belt when either endpoint has `0` remaining capacity is rejected immediately with a tactile recoil and crimson flash on the full station(s).
-- **Effortless Removal on Cycle**: Cycling an existing `1`-belt edge attempts `1 → 2`; if upgrading to `2` would exceed either endpoint's capacity, it cleanly cycles `1 → 0` (removing the belt) instead of dead-ending the gesture.
-- **Disconnected Kitchen Cue**: If all stations reach `0` remaining capacity while split into `> 1` disconnected components, a gentle non-spoiler notice prompts the player to unify the network and pulses the isolated sub-network(s).
+**Conveyor Sushi** is a calm, tactile, hardware-raytraced *Hashiwokakero* (*Fließbänder*) puzzle for both **iPhone 16** and **PC desktop**:
+- **Zero Pressure**: No leaderboards, no points, no timers, no move-count penalties, no star ratings.
+- **Local Completion Checkmarks**: Campaign levels and Daily Maps record calm green checkmarks in `localStorage`.
+- **Unlimited Undo & Reset**: Experiment freely with zero penalty.
 
 ---
 
-## 3. Station Readability (Dashed Capacity Ring + Countdown)
+## 2. Four Raytraced Themes (4 Worlds)
 
-Each 3D porcelain station communicates both total capacity and remaining demand at a glance:
-- **Outer Segmented/Dashed Capacity Ring**: Divided into `target` equal curved segments around the plate rim (`1..8`). Connected belts light up segments in vibrant persimmon-vermilion (shifting to matcha-jade when fully satisfied); remaining needed belts appear as dark recessed dashes.
-- **Center Countdown Numeral**: Crisp procedural SDF digit rendered directly on the raytraced ceramic face showing **remaining belts needed** (`target - connected`). When remaining reaches `0`, the digit transforms into a crisp matcha-jade checkmark emblem.
+Every theme transforms the 3D raytraced environment, surface materials, tracks, props, and animated 3D travelers (linear-space PBR):
 
----
+| ID | World Name | Theme | Surface & Track | Animated 3D Travelers |
+| :-: | :--- | :--- | :--- | :--- |
+| `0` | **Hinoki Kitchen** | **Wood + Sushi** | Oiled hinoki cypress counter, smoked walnut frame, slatted steel conveyor belts | Salmon nigiri, ruby tuna, golden tamago, emerald maki |
+| `1` | **Koi Lagoon** | **Water + Fish** | Sparkling animated turquoise lagoon with caustics, stone pier frame, wooden canal walkways | Swimming 3D koi & goldfish with tail-sway motion |
+| `2` | **Metro Loops** | **Roads + Cars** | Architectural city plaza, dark asphalt lanes with dashed road markings, concrete roundabouts | Miniature painted 3D cars & taxis with headlights/taillights |
+| `3` | **Parcel Works** | **Factory + Packages** | Brushed industrial workshop deck, hazard-striped frame, steel roller conveyors | Kraft parcels & ribbon-wrapped gift boxes (honoring original *Fließbänder*) |
 
-## 4. Hybrid Mobile Touch Controls (`9×9` on iPhone 16)
-
-Because `9×9` boards include directly adjacent stations (e.g. `(0,0)–(0,1)`, `(7,7)–(8,7)`), three complementary gestures are supported:
-1. **Drag / Swipe from Station**: Press a station and drag toward an orthogonal neighbor (live rubber-band belt preview snaps to the target neighbor); releasing cycles belts (`0 → 1 → 2 → 0`, respecting capacity guardrail).
-2. **Tap Station → Tap Neighbor**: Tap a station to select it (soft brass rim glow + subtle geometric neighbor dots, zero solution spoiler), then tap any orthogonal neighbor to cycle belts.
-3. **Tap Belt Segment**: Tap directly on any existing belt segment between two stations to cycle/remove it.
+Players can also override the active visual theme anytime in **Settings** to play any campaign/daily/custom board in their favorite look.
 
 ---
 
-## 5. POC Level & Future Extension Seams
+## 3. Core Rules & 4 Special Mechanics
 
-- **Level 0 — *Kaiten Classic* (`9×9`, 23 stations)**: Exact reproduction of the reference *Fließbänder* puzzle, loaded via data-driven `public/levels.json` (with identical fallback built into `sim/levels.go`).
-- **Ultra-Minimal POC HUD**: Boots straight into the playable 9×9 board.
-  - Top bar (respecting Dynamic Island safe area): Compact title + station counter (`satisfied / 23`) + move counter + audio mute button.
-  - Bottom dock (respecting Home Indicator safe area): **Undo** and **Reset** pills.
-  - Victory sheet: Displays clean run stats (Moves, Undos, Elapsed Time) over the live 3D sushi victory parade, with **Play Again**.
-- **Future Library / Theme / Leaderboard Seams**:
-  - `public/levels.json` defines a versioned catalog schema ready for chapters, packs, and procedural seeds.
-  - `sim.Engine` tracks deterministic run telemetry (`Moves`, `Undos`, `Removals`, `ElapsedSec`, `CleanSolve`) ready for Cloudflare Worker / D1 leaderboards.
+### Classic 5 Rules + Strict Guardrails
+1. **Orthogonal Only** (no intermediate station blocking sightline).
+2. **No Crossings** (except through a **Passthrough Overpass**!).
+3. **Exact Capacity** (except **Limitless `∞`** nodes!).
+4. **Up to Twin Tracks** (`0`, `1`, or `2` parallel tracks between visible stations).
+5. **Single Connected Network** (all stations reachable in one unified network).
+
+Strict guardrails block illegal crossings, over-capacity placements, and closed directional ports immediately with tactile recoil, crimson highlight pulse, and gentle audio feedback. Cycling an existing single track when upgrading to 2 would exceed capacity cleanly removes it (`1 → 0`).
+
+### 4 Special Mechanics
+1. **Limitless Nodes (`∞`)**:
+   - Accept any number of tracks (`>= 1` to satisfy and join the network; no upper capacity cap).
+   - Visual: Continuous golden-prismatic outer halo + crisp SDF `∞` symbol (glows matcha-jade once connected).
+2. **Roadblocks**:
+   - Impassable 3D obstacles placed on empty grid cells (themed: bonsai rock, lagoon reef boulder, traffic barrier, industrial cargo crate).
+   - Tracks cannot pass through a Roadblock cell, severing orthogonal sightlines across it.
+3. **Directional Nodes (Limited Ports)**:
+   - Each station carries a 4-bit `AllowedDirMask` (`N=1, E=2, S=4, W=8`; standard stations allow all 4 = `15`).
+   - Closed sides render solid dark armored bumper arcs on the station rim; open sides remain recessed for tracks.
+   - Attempting to connect into a closed port triggers a directional guardrail bump.
+4. **Passthrough Nodes (Overpass Crossing Bridges)**:
+   - Elevated 3D bridge/arch placed on an empty grid cell.
+   - Explicitly permits one horizontal track and one vertical track to **cross over/under each other at that cell** without merging their connected components.
+
+---
+
+## 4. Game Menu & Modes
+
+Floating glassmorphic **4-Row Start Menu** rendered over the live raytraced 3D scene:
+1. **Continue Campaign** (Primary Hero CTA): Next uncompleted level across **4 Worlds × 10 Levels = 40 Levels**, scaling smoothly from `5×5` chill warmups up to `10×10` multi-mechanic puzzles:
+   - **World I — Hinoki Kitchen (Wood + Sushi)**: `L1–L10` (`5×5` → `9×9`, introduces **Limitless `∞`**, culminates in the exact 9×9 *Kaiten Classic* from the reference photo!).
+   - **World II — Koi Lagoon (Water + Fish)**: `L11–L20` (`6×6` → `9×9`, introduces **Roadblocks** + combines Limitless).
+   - **World III — Metro Loops (Roads + Cars)**: `L21–L30` (`6×6` → `9×9`, introduces **Directional Ports** + combines Roadblocks).
+   - **World IV — Parcel Works (Factory + Packages)**: `L31–L40` (`6×6` → `10×10`, introduces **Passthrough Overpasses** + multi-mechanic finale).
+2. **Map of the Day + Daily Archive**: Deterministic date-seeded (`YYYYMMDD`) daily puzzle with rotating theme & mechanics, plus a chill archive of completed past days.
+3. **Random Studio + Custom Sandbox**:
+   - *Random Studio*: Pick difficulty (`Chill 5×5`, `Cozy 7×7`, `Classic 9×9`, `Grand 10×10`), theme, and shareable seed.
+   - *Custom Sandbox*: Pick exact grid size (`5×5`–`10×10`), theme, toggle any combination of the 4 Special Mechanics, and seed.
+4. **Campaign Level Select + Settings / Rules**: Browse all 4 worlds with completion checkmarks, toggle Sound/Haptics/Theme Override, and view concise Rules + Controls guide.
+
+---
+
+## 5. Dual Mobile (iPhone 16) + PC Desktop Ergonomics
+
+- **Mobile Touch**: Swipe/drag station → neighbor, tap station → tap neighbor, tap active track to cycle/remove, native iOS Taptic switch feedback.
+- **PC Desktop**:
+  - **Responsive Aspect-Aware Camera**: Zooms closer on landscape viewports so the 3D board fills ~76% of screen height.
+  - **Hover Feedback**: Live hover glow on stations, tracks, and valid empty orthogonal corridors (`cursor: pointer`).
+  - **Direct Corridor Click**: Left-click an empty orthogonal corridor between two visible stations to lay/cycle tracks immediately (alongside drag and click-to-click).
+  - **Right-Click Remove**: Right-click any track or corridor to immediately decrement/clear it.
+  - **Keyboard Shortcuts**: `Z` / `Ctrl+Z` / `Cmd+Z` (Undo), `R` (Reset), `Esc` (Deselect / Menu), `M` (Mute).

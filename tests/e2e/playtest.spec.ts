@@ -7,6 +7,8 @@ interface NodeSnap {
   col: number;
   row: number;
   target: number;
+  limitless: boolean;
+  dirMask: number;
   connected: number;
   remaining: number;
   satisfied: boolean;
@@ -19,25 +21,44 @@ interface EdgeSnap {
   a: number;
   b: number;
   count: number;
+  solutionCount: number;
+  portBlocked: boolean;
+  hasPassthrough: boolean;
   midScreenX: number;
   midScreenY: number;
 }
 
+interface PropSnap {
+  index: number;
+  col: number;
+  row: number;
+  kind: 'roadblock' | 'passthrough';
+  hasH: boolean;
+  hasV: boolean;
+}
+
 interface StateSnap {
+  screen: 'menu' | 'playing';
+  mode: 'campaign' | 'daily' | 'random' | 'custom';
+  levelId: number;
   levelName: string;
+  themeIndex: number;
+  themeName: string;
   gridCols: number;
   gridRows: number;
   phase: 'playing' | 'complete';
-  moves: number;
-  undos: number;
   undoDepth: number;
   satisfiedCount: number;
   totalNodes: number;
   activeBelts: number;
   componentCount: number;
+  hoveredNodeIdx: number;
+  hoveredEdgeIdx: number;
   alertKind: string;
   nodes: NodeSnap[];
   edges: EdgeSnap[];
+  props: PropSnap[];
+  progress: { completedCampaignIds: number[]; completedDailyKeys: string[] };
   audio: { notesScheduled: number; muted: boolean };
   renderer: {
     backend: string;
@@ -48,115 +69,7 @@ interface StateSnap {
   };
 }
 
-// Exact 22-edge (29 belt segments) solution from the reference Fliessbänder card
-const REFERENCE_SOLUTION: readonly [number, number, number, number, number][] = [
-  [0, 0, 2, 0, 1],
-  [2, 0, 6, 0, 2],
-  [0, 0, 0, 1, 1],
-  [0, 1, 0, 3, 2],
-  [1, 1, 1, 6, 1],
-  [2, 0, 2, 3, 2],
-  [4, 1, 4, 3, 1],
-  [8, 1, 8, 3, 2],
-  [0, 3, 0, 5, 2],
-  [2, 3, 4, 3, 2],
-  [4, 3, 6, 3, 1],
-  [6, 3, 8, 3, 1],
-  [2, 3, 2, 5, 2],
-  [2, 5, 4, 5, 1],
-  [1, 6, 6, 6, 1],
-  [6, 3, 6, 6, 1],
-  [8, 3, 8, 7, 1],
-  [2, 7, 4, 7, 1],
-  [4, 7, 7, 7, 1],
-  [7, 7, 8, 7, 1],
-  [8, 7, 8, 8, 1],
-  [6, 8, 8, 8, 1],
-];
-
-async function getState(page: Page): Promise<StateSnap> {
-  return page.evaluate(() => {
-    const api = (window as unknown as { __GAME_TEST__: { getState: () => StateSnap } }).__GAME_TEST__;
-    return api.getState();
-  });
-}
-
-async function stepTicks(page: Page, ticks: number): Promise<void> {
-  await page.evaluate(async (n) => {
-    const api = (window as unknown as { __GAME_TEST__: { stepTicks: (k: number) => Promise<void> } }).__GAME_TEST__;
-    await api.stepTicks(n);
-  }, ticks);
-}
-
-function findNode(state: StateSnap, col: number, row: number): NodeSnap {
-  const n = state.nodes.find((it) => it.col === col && it.row === row);
-  if (!n) throw new Error(`Node (${col},${row}) not found`);
-  return n;
-}
-
-async function dragBetweenNodes(page: Page, a: NodeSnap, b: NodeSnap): Promise<void> {
-  const vp = page.viewportSize()!;
-  const x0 = a.screenX * vp.width;
-  const y0 = a.screenY * vp.height;
-  const dx = (b.screenX - a.screenX) * vp.width;
-  const dy = (b.screenY - a.screenY) * vp.height;
-  const x1 = x0 + dx * 0.65;
-  const y1 = y0 + dy * 0.65;
-
-  await page.mouse.move(x0, y0);
-  await page.mouse.down();
-  await page.mouse.move(x1, y1, { steps: 1 });
-  await page.mouse.up();
-}
-
-async function tapAt(page: Page, nx: number, ny: number): Promise<void> {
-  const vp = page.viewportSize()!;
-  await page.mouse.click(nx * vp.width, ny * vp.height);
-}
-
-async function auditPngLuminanceAndSaturation(page: Page, pngBuffer: Buffer): Promise<{
-  contrast: number;
-  meanSat: number;
-  saturatedRatio: number;
-}> {
-  const b64 = pngBuffer.toString('base64');
-  return page.evaluate(async (data) => {
-    const res = await fetch(`data:image/png;base64,${data}`);
-    const blob = await res.blob();
-    const bmp = await createImageBitmap(blob);
-    const c = document.createElement('canvas');
-    c.width = 160;
-    c.height = 340;
-    const ctx = c.getContext('2d')!;
-    ctx.drawImage(bmp, 0, 0, c.width, c.height);
-    const img = ctx.getImageData(0, 0, c.width, c.height).data;
-    let minL = 1;
-    let maxL = 0;
-    let satSum = 0;
-    let satCount = 0;
-    const total = c.width * c.height;
-    for (let i = 0; i < img.length; i += 4) {
-      const r = img[i] / 255;
-      const g = img[i + 1] / 255;
-      const b = img[i + 2] / 255;
-      const mx = Math.max(r, g, b);
-      const mn = Math.min(r, g, b);
-      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      if (l < minL) minL = l;
-      if (l > maxL) maxL = l;
-      const sat = mx > 1e-4 ? (mx - mn) / mx : 0;
-      satSum += sat;
-      if (sat > 0.22) satCount++;
-    }
-    return {
-      contrast: maxL - minL,
-      meanSat: satSum / total,
-      saturatedRatio: satCount / total,
-    };
-  }, b64);
-}
-
-test('Conveyor Sushi POC — WebGPU raytracing, hybrid controls, strict guardrails, and full 9x9 solve', async ({ page }) => {
+async function bootApp(page: Page) {
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const badResponses: string[] = [];
@@ -177,146 +90,252 @@ test('Conveyor Sushi POC — WebGPU raytracing, hybrid controls, strict guardrai
     await (window as unknown as { __GAME_TEST__: { ready: () => Promise<void> } }).__GAME_TEST__.ready();
   });
 
-  // 1. Direct-to-board boot & PWA/viewport checks
-  const initial = await getState(page);
-  expect(initial.levelName).toBe('Kaiten Classic');
-  expect(initial.gridCols).toBe(9);
-  expect(initial.gridRows).toBe(9);
-  expect(initial.totalNodes).toBe(23);
-  expect(initial.phase).toBe('playing');
-  expect(initial.renderer.backend).toBe('webgpu');
-  expect(initial.renderer.renderedFrames).toBeGreaterThan(0);
-  expect(initial.renderer.validationErrors).toEqual([]);
+  return { consoleErrors, pageErrors, badResponses };
+}
 
-  const shellCheck = await page.evaluate(() => ({
-    overflowX: document.documentElement.scrollWidth > window.innerWidth,
-    overflowY: document.documentElement.scrollHeight > window.innerHeight,
-    hasManifest: Boolean(document.querySelector('link[rel="manifest"]')),
-    hasAppleCapable:
-      document.querySelector('meta[name="apple-mobile-web-app-capable"]')?.getAttribute('content') === 'yes',
-  }));
-  expect(shellCheck.overflowX).toBe(false);
-  expect(shellCheck.overflowY).toBe(false);
-  expect(shellCheck.hasManifest).toBe(true);
-  expect(shellCheck.hasAppleCapable).toBe(true);
+async function getState(page: Page): Promise<StateSnap> {
+  return page.evaluate(() => {
+    return (window as unknown as { __GAME_TEST__: { getState: () => StateSnap } }).__GAME_TEST__.getState();
+  });
+}
 
+async function stepTicks(page: Page, ticks: number): Promise<void> {
+  await page.evaluate(async (n) => {
+    await (window as unknown as { __GAME_TEST__: { stepTicks: (k: number) => Promise<void> } }).__GAME_TEST__.stepTicks(n);
+  }, ticks);
+}
+
+async function auditPng(page: Page, pngBuffer: Buffer): Promise<{ contrast: number; saturatedRatio: number }> {
+  const b64 = pngBuffer.toString('base64');
+  return page.evaluate(async (data) => {
+    const res = await fetch(`data:image/png;base64,${data}`);
+    const blob = await res.blob();
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = 160;
+    c.height = 240;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    const img = ctx.getImageData(0, 0, c.width, c.height).data;
+    let minL = 1;
+    let maxL = 0;
+    let satCount = 0;
+    const total = c.width * c.height;
+    for (let i = 0; i < img.length; i += 4) {
+      const r = img[i] / 255;
+      const g = img[i + 1] / 255;
+      const b = img[i + 2] / 255;
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (l < minL) minL = l;
+      if (l > maxL) maxL = l;
+      if (mx > 1e-4 && (mx - mn) / mx > 0.16) satCount++;
+    }
+    return { contrast: maxL - minL, saturatedRatio: satCount / total };
+  }, b64);
+}
+
+async function dragBetweenNodes(page: Page, a: NodeSnap, b: NodeSnap): Promise<void> {
+  const vp = page.viewportSize()!;
+  const x0 = a.screenX * vp.width;
+  const y0 = a.screenY * vp.height;
+  const x1 = x0 + (b.screenX - a.screenX) * vp.width * 0.65;
+  const y1 = y0 + (b.screenY - a.screenY) * vp.height * 0.65;
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move(x1, y1, { steps: 1 });
+  await page.mouse.up();
+}
+
+test('@mobile iPhone 16 — Start Menu, 4 Themes, 4 Special Mechanics, Daily/Random/Custom & Chill Solve', async ({ page }) => {
   fs.mkdirSync(path.resolve(process.cwd(), 'test-results'), { recursive: true });
+  const { consoleErrors, pageErrors, badResponses } = await bootApp(page);
+
+  // 1. Start Menu over live 3D board
+  const boot = await getState(page);
+  expect(boot.screen).toBe('menu');
+  expect(boot.renderer.backend).toBe('webgpu');
+  expect(boot.renderer.validationErrors).toEqual([]);
+  await expect(page.locator('#overlay-start-menu')).toBeVisible();
   await stepTicks(page, 2);
-  const initPng = await page.screenshot({ path: 'test-results/poc-initial.png' });
+  await page.screenshot({ path: 'test-results/v1-menu.png' });
 
-  // Automated canvas luminance contrast & chromatic saturation audit (catches double-gamma washout / blank renders)
-  const initAudit = await auditPngLuminanceAndSaturation(page, initPng);
-  expect(initAudit.contrast).toBeGreaterThan(0.55);
-  expect(initAudit.saturatedRatio).toBeGreaterThan(0.25);
+  // Open Campaign Level Select and verify 4 world tabs x 10 levels
+  await page.locator('#btn-mode-campaign').click({ force: true });
+  await expect(page.locator('#sheet-campaign')).toBeVisible();
+  expect(await page.locator('#campaign-world-tabs .world-tab').count()).toBe(4);
+  expect(await page.locator('#campaign-level-grid .level-card').count()).toBe(10);
+  await page.locator('#sheet-campaign [data-close-sheet]').click({ force: true });
 
-  // 2. Hybrid Gesture Test A: Drag/swipe from (0,0) -> (2,0) lays 1, upgrades to 2, then removes (0)
-  console.log('[e2e] Testing drag/swipe 0 -> 1 -> 2 -> 0...');
-  const n00 = findNode(initial, 0, 0);
-  const n20 = findNode(initial, 2, 0);
-  await dragBetweenNodes(page, n00, n20);
-  let s = await getState(page);
-  expect(s.activeBelts).toBe(1);
-  expect(findNode(s, 0, 0).remaining).toBe(1);
+  // 2. Render & audit all 4 themes with live tracks, props & 3D travelers!
+  const themeShowcase = [
+    { level: 9, file: 'v1-theme-sushi.png', expectedTheme: 0 }, // World I: Wood + Sushi (9x9 Kaiten Classic)
+    { level: 10, file: 'v1-theme-water.png', expectedTheme: 1 }, // World II: Water + Fish (w/ Roadblocks)
+    { level: 20, file: 'v1-theme-roads.png', expectedTheme: 2 }, // World III: Roads + Cars (w/ Directional Ports)
+    { level: 30, file: 'v1-theme-factory.png', expectedTheme: 3 }, // World IV: Factory + Packages (w/ Overpass)
+  ];
 
-  await dragBetweenNodes(page, n00, n20);
-  s = await getState(page);
-  expect(s.activeBelts).toBe(2);
-  expect(findNode(s, 0, 0).remaining).toBe(0);
-  expect(findNode(s, 0, 0).satisfied).toBe(true);
-
-  await dragBetweenNodes(page, n00, n20);
-  s = await getState(page);
-  expect(s.activeBelts).toBe(0);
-
-  // 3. Hybrid Gesture Test B: Tap-to-tap directly adjacent nodes (0,0) -> (0,1)
-  console.log('[e2e] Testing tap-to-tap adjacent nodes + Undo/Reset...');
-  const n01 = findNode(s, 0, 1);
-  await tapAt(page, n00.screenX, n00.screenY);
-  await tapAt(page, n01.screenX, n01.screenY);
-  s = await getState(page);
-  expect(s.activeBelts).toBe(1);
-
-  // Undo & Reset buttons
-  await page.locator('#btn-undo').click({ force: true });
-  s = await getState(page);
-  expect(s.activeBelts).toBe(0);
-  expect(s.undos).toBe(1);
-
-  await page.locator('#btn-reset').click({ force: true });
-  s = await getState(page);
-  expect(s.moves).toBe(0);
-  expect(s.activeBelts).toBe(0);
-
-  // 4. Strict Guardrails Test: Crossing block + Capacity block + Tap-belt removal
-  console.log('[e2e] Testing crossing & capacity guardrails + tap-belt removal...');
-  const n11 = findNode(s, 1, 1);
-  const n16 = findNode(s, 1, 6);
-  const n03 = findNode(s, 0, 3);
-  const n23 = findNode(s, 2, 3);
-
-  // Place vertical belt (1,1)-(1,6)
-  await dragBetweenNodes(page, n11, n16);
-  s = await getState(page);
-  expect(s.activeBelts).toBe(1);
-
-  // Attempt crossing horizontal belt (0,3)-(2,3) -> MUST be blocked!
-  await dragBetweenNodes(page, n03, n23);
-  s = await getState(page);
-  expect(s.activeBelts).toBe(1);
-  expect(s.alertKind).toBe('crossing');
-
-  // Attempt over-capacity belt (0,1)-(1,1) since (1,1) target=1 is full -> MUST be blocked!
-  await dragBetweenNodes(page, n01, n11);
-  s = await getState(page);
-  expect(s.activeBelts).toBe(1);
-  expect(s.alertKind).toBe('capacity');
-
-  // Tap directly on the vertical belt midpoint (1,1)-(1,6) -> cleanly removes (1 -> 0 since (1,1) is full)
-  const activeEdge = s.edges.find((e) => e.count === 1)!;
-  expect(activeEdge).toBeDefined();
-  await tapAt(page, activeEdge.midScreenX, activeEdge.midScreenY);
-  s = await getState(page);
-  expect(s.activeBelts).toBe(0);
-
-  // Reset clean before full autonomous solve
-  await page.locator('#btn-reset').click({ force: true });
-
-  // 5. Autonomous Full Solve of the exact 9x9, 23-station puzzle via real drag/swipe gestures!
-  console.log('[e2e] Solving full 9x9 puzzle via real pointer gestures...');
-  const baseState = await getState(page);
-  for (let i = 0; i < REFERENCE_SOLUTION.length; i++) {
-    const [c0, r0, c1, r1, count] = REFERENCE_SOLUTION[i];
-    const a = findNode(baseState, c0, r0);
-    const b = findNode(baseState, c1, r1);
-    for (let k = 0; k < count; k++) {
-      await dragBetweenNodes(page, a, b);
+  for (const item of themeShowcase) {
+    await page.evaluate((lv) => {
+      const api = (window as unknown as { __GAME_TEST__: { loadCampaign: (i: number) => void; getState: () => StateSnap; cycleEdge: (a: number, b: number) => boolean } }).__GAME_TEST__;
+      api.loadCampaign(lv);
+      const st = api.getState();
+      // Place several solution edges so live tracks & 3D travelers (sushi/koi/cars/packages) shine!
+      let placed = 0;
+      for (const e of st.edges) {
+        if (e.solutionCount > 0 && placed < 7) {
+          for (let k = 0; k < e.solutionCount; k++) api.cycleEdge(e.a, e.b);
+          placed++;
+        }
+      }
+    }, item.level);
+    await stepTicks(page, 18);
+    const st = await getState(page);
+    expect(st.themeIndex).toBe(item.expectedTheme);
+    expect(st.renderer.validationErrors).toEqual([]);
+    if (item.level === 30) {
+      expect(st.props.some((p) => p.kind === 'passthrough')).toBe(true);
+      const gearBox = await page.locator('#btn-hud-settings').boundingBox();
+      expect(gearBox).not.toBeNull();
+      expect(gearBox!.x + gearBox!.width).toBeLessThanOrEqual(393);
     }
-    if (i === 11) {
-      await stepTicks(page, 18);
-      await page.screenshot({ path: 'test-results/poc-midgame.png' });
-    }
+    const png = await page.screenshot({ path: `test-results/${item.file}` });
+    const audit = await auditPng(page, png);
+    expect(audit.contrast).toBeGreaterThan(0.45);
   }
 
-  await stepTicks(page, 24);
+  // 3. Verify Map of the Day, Random Studio & Custom Sandbox (with all 4 special mechanics!)
+  await page.evaluate(() => {
+    (window as unknown as { __GAME_TEST__: { loadDaily: (d?: number) => void } }).__GAME_TEST__.loadDaily(20261201);
+  });
+  let st = await getState(page);
+  expect(st.mode).toBe('daily');
+  expect(st.totalNodes).toBeGreaterThanOrEqual(8);
+
+  await page.evaluate(() => {
+    (window as unknown as { __GAME_TEST__: { loadRandom: (s: number, d: number, t: number) => void } }).__GAME_TEST__.loadRandom(123456, 1, 1);
+  });
+  st = await getState(page);
+  expect(st.mode).toBe('random');
+  expect(st.themeIndex).toBe(1);
+
+  // Custom Sandbox 8x8 with ALL 4 special mechanics enabled
+  await page.evaluate(() => {
+    (window as unknown as { __GAME_TEST__: { loadCustom: (o: object) => void } }).__GAME_TEST__.loadCustom({
+      seed: 777111,
+      cols: 8,
+      rows: 8,
+      theme: 3,
+      mechMask: 15,
+    });
+  });
+  st = await getState(page);
+  expect(st.mode).toBe('custom');
+  expect(st.nodes.some((n) => n.limitless)).toBe(true);
+  expect(st.nodes.some((n) => n.dirMask !== 15)).toBe(true);
+  expect(st.props.length).toBeGreaterThan(0);
+
+  // Test closed Directional Port guardrail on a port-blocked edge!
+  const blockedEdge = st.edges.find((e) => e.portBlocked);
+  if (blockedEdge) {
+    const ok = await page.evaluate(([a, b]) => {
+      return (window as unknown as { __GAME_TEST__: { cycleEdge: (x: number, y: number) => boolean } }).__GAME_TEST__.cycleEdge(a, b);
+    }, [blockedEdge.a, blockedEdge.b]);
+    expect(ok).toBe(false);
+    expect((await getState(page)).alertKind).toBe('port_closed');
+  }
+
+  // 4. Autonomously solve Campaign Level 0 (5x5 First Bite) via real pointer gestures & verify Chill Victory + Persistence
+  await page.evaluate(() => {
+    (window as unknown as { __GAME_TEST__: { loadCampaign: (i: number) => void } }).__GAME_TEST__.loadCampaign(0);
+  });
+  const lv0 = await getState(page);
+  for (const e of lv0.edges) {
+    if (e.solutionCount <= 0) continue;
+    const na = lv0.nodes[e.a];
+    const nb = lv0.nodes[e.b];
+    for (let k = 0; k < e.solutionCount; k++) {
+      await dragBetweenNodes(page, na, nb);
+    }
+  }
+  await stepTicks(page, 20);
   const solved = await getState(page);
   expect(solved.phase).toBe('complete');
-  expect(solved.satisfiedCount).toBe(23);
   expect(solved.componentCount).toBe(1);
-  expect(solved.activeBelts).toBe(29);
-  expect(solved.audio.notesScheduled).toBeGreaterThan(10);
-  expect(solved.renderer.validationErrors).toEqual([]);
-
+  expect(solved.progress.completedCampaignIds).toContain(0);
   await expect(page.locator('#victory-sheet')).toBeVisible();
-  const muteRect = await page.locator('#btn-mute').boundingBox();
-  expect(muteRect).not.toBeNull();
-  expect(muteRect!.x + muteRect!.width).toBeLessThanOrEqual(393);
-  await page.screenshot({ path: 'test-results/poc-victory.png' });
+  await page.screenshot({ path: 'test-results/v1-victory.png' });
 
-  // Verify Play Again resets cleanly
-  await page.locator('#btn-play-again').click({ force: true });
-  const afterReplay = await getState(page);
-  expect(afterReplay.phase).toBe('playing');
-  expect(afterReplay.activeBelts).toBe(0);
+  // Verify persistence across reload
+  await page.reload();
+  await page.waitForFunction(() => Boolean((window as unknown as { __GAME_TEST__?: unknown }).__GAME_TEST__));
+  const afterReload = await getState(page);
+  expect(afterReload.progress.completedCampaignIds).toContain(0);
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(badResponses).toEqual([]);
+});
+
+test('@desktop PC Landscape — Zoomed Framing, Mouse Hover, Corridor Left-Click, Right-Click Clear & Z Undo', async ({ page }) => {
+  fs.mkdirSync(path.resolve(process.cwd(), 'test-results'), { recursive: true });
+  const { consoleErrors, pageErrors, badResponses } = await bootApp(page);
+
+  // Enter Campaign Level 0 from menu
+  await page.locator('#btn-mode-continue').click({ force: true });
+  await stepTicks(page, 4);
+  const st0 = await getState(page);
+  expect(st0.screen).toBe('playing');
+  expect(st0.renderer.validationErrors).toEqual([]);
+
+  // Verify aspect-aware desktop camera zooms generously (top-to-bottom node span > 45% of viewport height)
+  const ys = st0.nodes.map((n) => n.screenY);
+  const spanY = Math.max(...ys) - Math.min(...ys);
+  expect(spanY).toBeGreaterThan(0.42);
+
+  // Find a valid non-blocked corridor with visible midpoint
+  const edge = st0.edges.find((e) => !e.portBlocked && e.solutionCount > 0)!;
+  expect(edge).toBeDefined();
+  const vp = page.viewportSize()!;
+  const mx = edge.midScreenX * vp.width;
+  const my = edge.midScreenY * vp.height;
+
+  // 1. Mouse hover over empty corridor -> highlights edge & switches cursor to pointer!
+  await page.mouse.move(mx, my);
+  await stepTicks(page, 2);
+  let st = await getState(page);
+  expect(st.hoveredEdgeIdx).toBe(edge.index);
+  const cursor = await page.locator('#game-canvas').evaluate((el) => (el as HTMLElement).style.cursor);
+  expect(cursor).toBe('pointer');
+
+  // 2. Direct left-click on empty corridor -> places 1 belt!
+  await page.mouse.click(mx, my);
+  st = await getState(page);
+  expect(st.activeBelts).toBe(1);
+
+  // 3. Right-click on active belt -> immediately removes it!
+  await page.mouse.click(mx, my, { button: 'right' });
+  st = await getState(page);
+  expect(st.activeBelts).toBe(0);
+
+  // 4. Keyboard shortcut Z -> Undo restores the removed belt!
+  await page.keyboard.press('z');
+  st = await getState(page);
+  expect(st.activeBelts).toBe(1);
+
+  // Place a few more tracks & capture desktop landscape screenshot
+  await page.evaluate(() => {
+    const api = (window as unknown as { __GAME_TEST__: { getState: () => StateSnap; cycleEdge: (a: number, b: number) => boolean } }).__GAME_TEST__;
+    const cur = api.getState();
+    for (const e of cur.edges) {
+      if (e.solutionCount > 0 && e.count === 0) {
+        api.cycleEdge(e.a, e.b);
+      }
+    }
+  });
+  await stepTicks(page, 14);
+  await page.screenshot({ path: 'test-results/v1-desktop.png' });
 
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);

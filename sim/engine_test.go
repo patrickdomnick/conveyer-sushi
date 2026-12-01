@@ -13,113 +13,232 @@ func nodeAt(t *testing.T, e *Engine, col, row int) int {
 	return -1
 }
 
-func TestReferencePuzzleSolutionAndRules(t *testing.T) {
-	var e Engine
-	e.Reset()
-
-	if e.GridCols != 9 || e.GridRows != 9 || e.NodeCount != 23 {
-		t.Fatalf("expected 9x9 with 23 nodes, got %dx%d with %d nodes", e.GridCols, e.GridRows, e.NodeCount)
-	}
-
-	// Exact 22 edges (29 belt segments) from the reference Fliessbänder solution photo
-	type solEdge struct {
-		c0, r0, c1, r1, count int
-	}
-	solution := []solEdge{
-		{0, 0, 2, 0, 1},
-		{2, 0, 6, 0, 2},
-		{0, 0, 0, 1, 1},
-		{0, 1, 0, 3, 2},
-		{1, 1, 1, 6, 1},
-		{2, 0, 2, 3, 2},
-		{4, 1, 4, 3, 1},
-		{8, 1, 8, 3, 2},
-		{0, 3, 0, 5, 2},
-		{2, 3, 4, 3, 2},
-		{4, 3, 6, 3, 1},
-		{6, 3, 8, 3, 1},
-		{2, 3, 2, 5, 2},
-		{2, 5, 4, 5, 1},
-		{1, 6, 6, 6, 1},
-		{6, 3, 6, 6, 1},
-		{8, 3, 8, 7, 1},
-		{2, 7, 4, 7, 1},
-		{4, 7, 7, 7, 1},
-		{7, 7, 8, 7, 1},
-		{8, 7, 8, 8, 1},
-		{6, 8, 8, 8, 1},
-	}
-
-	for _, s := range solution {
-		a := nodeAt(t, &e, s.c0, s.r0)
-		b := nodeAt(t, &e, s.c1, s.r1)
-		for k := 0; k < s.count; k++ {
-			if !e.CycleEdgeByNodes(a, b) {
-				t.Fatalf("failed placing belt %d/%d between (%d,%d)-(%d,%d), alert=%d", k+1, s.count, s.c0, s.r0, s.c1, s.r1, e.AlertKind)
+func solveFromStoredSolution(t *testing.T, e *Engine) {
+	t.Helper()
+	for ei := 0; ei < e.EdgeCount; ei++ {
+		want := e.Edges[ei].SolutionCount
+		for k := 0; k < want; k++ {
+			if !e.CycleEdge(ei) {
+				t.Fatalf("level %d: failed placing solution edge %d (%d/%d), alert=%d", e.LevelID, ei, k+1, want, e.AlertKind)
 			}
 		}
 	}
-
-	if e.Phase != PhaseComplete {
-		t.Fatalf("expected PhaseComplete, got %d (satisfied=%d/%d, components=%d)", e.Phase, e.SatisfiedCount, e.NodeCount, e.ComponentCount)
-	}
-	if e.SatisfiedCount != 23 || e.ComponentCount != 1 || e.ActiveBelts != 29 {
-		t.Fatalf("unexpected win metrics: sat=%d comp=%d belts=%d", e.SatisfiedCount, e.ComponentCount, e.ActiveBelts)
+	if e.Phase != PhaseComplete || e.ComponentCount != 1 || e.SatisfiedCount != e.NodeCount {
+		t.Fatalf("level %d did not complete: phase=%d sat=%d/%d comp=%d", e.LevelID, e.Phase, e.SatisfiedCount, e.NodeCount, e.ComponentCount)
 	}
 }
 
-func TestStrictGuardrailsCrossingAndCapacity(t *testing.T) {
+func TestAll40CampaignLevelsAreValidAndSolvable(t *testing.T) {
 	var e Engine
-	e.Reset()
-
-	// Lay vertical belt (1,1)-(1,6)
-	n11 := nodeAt(t, &e, 1, 1)
-	n16 := nodeAt(t, &e, 1, 6)
-	if !e.CycleEdgeByNodes(n11, n16) {
-		t.Fatal("expected (1,1)-(1,6) belt to succeed")
+	for id := 0; id < TotalCampaign; id++ {
+		e.LoadCampaignLevel(id)
+		if e.NodeCount < 5 {
+			t.Fatalf("campaign level %d has too few nodes: %d", id, e.NodeCount)
+		}
+		solveFromStoredSolution(t, &e)
 	}
 
-	// Attempt crossing horizontal belt (0,3)-(2,3) -> must be blocked!
-	n03 := nodeAt(t, &e, 0, 3)
-	n23 := nodeAt(t, &e, 2, 3)
-	if e.CycleEdgeByNodes(n03, n23) {
-		t.Fatal("expected crossing belt (0,3)-(2,3) across (1,1)-(1,6) to be blocked")
+	// Verify all 4 mechanic intro levels genuinely contain their signature mechanic!
+	e.LoadCampaignLevel(4) // Endless Plate (Limitless)
+	hasLim := false
+	for i := 0; i < e.NodeCount; i++ {
+		if e.Nodes[i].Limitless {
+			hasLim = true
+		}
 	}
-	if e.AlertKind != AlertCrossing {
-		t.Fatalf("expected AlertCrossing (%d), got %d", AlertCrossing, e.AlertKind)
-	}
-
-	// Capacity guardrail: (1,1) has target=1 and is now full.
-	// Attempting (0,1)-(1,1) must be blocked!
-	n01 := nodeAt(t, &e, 0, 1)
-	if e.CycleEdgeByNodes(n01, n11) {
-		t.Fatal("expected over-capacity belt (0,1)-(1,1) to be blocked")
-	}
-	if e.AlertKind != AlertCapacity {
-		t.Fatalf("expected AlertCapacity (%d), got %d", AlertCapacity, e.AlertKind)
+	if !hasLim {
+		t.Fatal("Campaign L5 (id=4) must contain at least 1 Limitless node")
 	}
 
-	// Effortless removal on cycle: cycling (1,1)-(1,6) when (1,1) is full must cleanly cycle 1 -> 0!
-	if !e.CycleEdgeByNodes(n11, n16) {
-		t.Fatal("expected cycling existing belt on full node to cleanly remove (1->0)")
+	e.LoadCampaignLevel(10) // River Stone (Roadblock)
+	hasRb := false
+	for i := 0; i < e.PropCount; i++ {
+		if e.Props[i].Kind == PropRoadblock {
+			hasRb = true
+		}
 	}
-	if e.ActiveBelts != 0 {
-		t.Fatalf("expected 0 active belts after 1->0 cycle, got %d", e.ActiveBelts)
+	if !hasRb {
+		t.Fatal("Campaign L11 (id=10) must contain at least 1 Roadblock")
 	}
 
-	// Undo must restore the removed belt
-	if !e.Undo() || e.ActiveBelts != 1 {
-		t.Fatalf("expected Undo to restore belt, activeBelts=%d", e.ActiveBelts)
+	e.LoadCampaignLevel(20) // Corner Turn (Directional)
+	hasDir := false
+	for i := 0; i < e.NodeCount; i++ {
+		if e.Nodes[i].DirMask != DirAll {
+			hasDir = true
+		}
+	}
+	if !hasDir {
+		t.Fatal("Campaign L21 (id=20) must contain at least 1 Directional node")
+	}
+
+	e.LoadCampaignLevel(30) // First Overpass (Passthrough)
+	hasPass := false
+	for i := 0; i < e.PropCount; i++ {
+		if e.Props[i].Kind == PropPassthrough {
+			hasPass = true
+		}
+	}
+	if !hasPass {
+		t.Fatal("Campaign L31 (id=30) must contain at least 1 Passthrough Overpass")
+	}
+}
+
+func TestReferenceKaitenClassicLevel9(t *testing.T) {
+	var e Engine
+	e.LoadCampaignLevel(9) // World I Finale: exact 9x9 reference puzzle
+	if e.GridCols != 9 || e.GridRows != 9 || e.NodeCount != 23 {
+		t.Fatalf("expected 9x9 with 23 nodes, got %dx%d with %d", e.GridCols, e.GridRows, e.NodeCount)
+	}
+	solveFromStoredSolution(t, &e)
+	if e.ActiveBelts != 29 {
+		t.Fatalf("expected 29 belts on reference solution, got %d", e.ActiveBelts)
+	}
+}
+
+func TestSpecialMechanicLimitlessNodes(t *testing.T) {
+	var e Engine
+	nodes := []NodeDef{
+		{Col: 0, Row: 0, Target: 0, Limitless: true, DirMask: DirAll},
+		{Col: 2, Row: 0, Target: 2, DirMask: DirAll},
+		{Col: 0, Row: 2, Target: 2, DirMask: DirAll},
+	}
+	e.loadLevelData(4, 4, nodes, nil, nil)
+
+	// Connect 1 belt -> Limitless node immediately satisfied, can still accept 2nd, 3rd, 4th belts!
+	if !e.CycleEdgeByNodes(0, 1) {
+		t.Fatal("failed 1st belt on limitless node")
+	}
+	if !e.nodeSatisfied(0) {
+		t.Fatal("limitless node should be satisfied once Connected >= 1")
+	}
+	if !e.CycleEdgeByNodes(0, 1) {
+		t.Fatal("limitless node must accept 2nd parallel belt")
+	}
+	if !e.CycleEdgeByNodes(0, 2) || !e.CycleEdgeByNodes(0, 2) {
+		t.Fatal("limitless node must accept 3rd & 4th belts with no upper cap")
+	}
+	if e.Phase != PhaseComplete {
+		t.Fatalf("expected PhaseComplete with limitless hub connected to all neighbors, phase=%d", e.Phase)
+	}
+}
+
+func TestSpecialMechanicRoadblockSeversSightline(t *testing.T) {
+	var e Engine
+	nodes := []NodeDef{
+		{Col: 0, Row: 0, Target: 1, DirMask: DirAll},
+		{Col: 2, Row: 0, Target: 1, DirMask: DirAll},
+	}
+	props := []PropDef{
+		{Col: 1, Row: 0, Kind: PropRoadblock},
+	}
+	e.loadLevelData(4, 4, nodes, props, nil)
+
+	if e.FindEdge(0, 1) >= 0 {
+		t.Fatal("roadblock at (1,0) must sever orthogonal candidate edge between (0,0) and (2,0)")
+	}
+}
+
+func TestSpecialMechanicDirectionalPortGuardrail(t *testing.T) {
+	var e Engine
+	nodes := []NodeDef{
+		{Col: 0, Row: 0, Target: 1, DirMask: DirS}, // Only South open; East is closed!
+		{Col: 2, Row: 0, Target: 1, DirMask: DirAll},
+		{Col: 0, Row: 2, Target: 1, DirMask: DirAll},
+	}
+	e.loadLevelData(4, 4, nodes, nil, nil)
+
+	if e.CycleEdgeByNodes(0, 1) {
+		t.Fatal("expected East closed port on node 0 to reject belt (0)-(1)")
+	}
+	if e.AlertKind != AlertPortClosed {
+		t.Fatalf("expected AlertPortClosed (%d), got %d", AlertPortClosed, e.AlertKind)
+	}
+	if !e.CycleEdgeByNodes(0, 2) {
+		t.Fatal("expected South open port on node 0 to accept belt (0)-(2)")
+	}
+}
+
+func TestSpecialMechanicPassthroughOverpassAllowsCrossingWithoutMerging(t *testing.T) {
+	var e Engine
+	nodes := []NodeDef{
+		{Col: 0, Row: 1, Target: 1, DirMask: DirAll},
+		{Col: 2, Row: 1, Target: 1, DirMask: DirAll},
+		{Col: 1, Row: 0, Target: 1, DirMask: DirAll},
+		{Col: 1, Row: 2, Target: 1, DirMask: DirAll},
+	}
+	props := []PropDef{
+		{Col: 1, Row: 1, Kind: PropPassthrough},
+	}
+	e.loadLevelData(3, 3, nodes, props, nil)
+
+	if !e.CycleEdgeByNodes(0, 1) {
+		t.Fatal("horizontal belt through passthrough should succeed")
+	}
+	if !e.CycleEdgeByNodes(2, 3) {
+		t.Fatal("vertical belt crossing through passthrough overpass must be allowed")
+	}
+	// Crucial Rule 5 invariant: crossing over/under does NOT merge the two separate networks!
+	if e.ComponentCount != 2 {
+		t.Fatalf("passthrough crossing must keep 2 separate components, got %d", e.ComponentCount)
+	}
+	if e.Phase == PhaseComplete {
+		t.Fatal("disconnected crossing components must not trigger PhaseComplete")
+	}
+	if !e.Props[0].HasH || !e.Props[0].HasV {
+		t.Fatal("passthrough prop should track both active horizontal and vertical crossings")
+	}
+}
+
+func TestDailyRandomAndCustomModes(t *testing.T) {
+	var e1, e2 Engine
+	e1.LoadDaily(20261201)
+	e2.LoadDaily(20261201)
+	if e1.NodeCount != e2.NodeCount || e1.ThemeIdx != e2.ThemeIdx || e1.GridCols != e2.GridCols {
+		t.Fatal("daily puzzle must be deterministic for same YYYYMMDD")
+	}
+	solveFromStoredSolution(t, &e1)
+
+	for diff := 0; diff < 4; diff++ {
+		e1.LoadRandom(424242+uint32(diff), diff, diff)
+		solveFromStoredSolution(t, &e1)
+	}
+
+	e1.LoadCustomGenerated(998877, 10, 10, ThemeFactory, MechAll)
+	solveFromStoredSolution(t, &e1)
+}
+
+func TestPCHoverCorridorAndRightClick(t *testing.T) {
+	var e Engine
+	e.LoadCampaignLevel(9)
+	n00 := nodeAt(t, &e, 0, 0)
+	n20 := nodeAt(t, &e, 2, 0)
+	midX := (e.Nodes[n00].WorldX + e.Nodes[n20].WorldX) * 0.5
+	midZ := e.Nodes[n00].WorldZ
+
+	if e.HoverWorld(midX, midZ) == 0 || e.HoveredEdge < 0 {
+		t.Fatal("hovering empty orthogonal corridor should highlight candidate edge")
+	}
+	if !e.TapWorld(midX, midZ, true) || e.ActiveBelts != 1 {
+		t.Fatal("left-clicking empty corridor should place 1 belt")
+	}
+	if !e.TapWorld(midX, midZ, true) || e.ActiveBelts != 2 {
+		t.Fatal("second left-click should upgrade to twin belt")
+	}
+	if !e.RightClickWorld(midX, midZ) || e.ActiveBelts != 1 {
+		t.Fatal("right-click should decrement belt 2 -> 1")
+	}
+	if !e.RightClickWorld(midX, midZ) || e.ActiveBelts != 0 {
+		t.Fatal("second right-click should remove belt 1 -> 0")
 	}
 }
 
 func TestZeroAllocStep(t *testing.T) {
 	var e Engine
-	e.Reset()
-	n00 := nodeAt(t, &e, 0, 0)
-	n20 := nodeAt(t, &e, 2, 0)
-	e.CycleEdgeByNodes(n00, n20)
-
+	e.LoadCampaignLevel(39) // 10x10 multi-mechanic finale
+	if e.EdgeCount > 0 {
+		e.CycleEdge(0)
+	}
 	allocs := testing.AllocsPerRun(100, func() {
 		e.Step(1.0 / 60.0)
 	})

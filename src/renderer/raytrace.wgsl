@@ -1,5 +1,7 @@
-// Conveyor Sushi — Real-Time WebGPU WGSL Analytical Raytracer
-// Linear-Space PBR (sRGB -> toLinear() -> Lighting -> ACES -> sqrt)
+// Conveyor Sushi v1.0 — Multi-Theme Real-Time WebGPU WGSL Analytical Raytracer
+// 4 Worlds (Wood+Sushi, Water+Fish, Roads+Cars, Factory+Packages)
+// 4 Special Mechanics (Limitless ∞, Roadblocks, Directional Ports, Passthrough Overpasses)
+// Linear-Space PBR: sRGB -> toLinear() -> Lighting -> ACES -> sqrt
 
 struct RenderUniforms {
   resolution : vec2<f32>,
@@ -9,33 +11,39 @@ struct RenderUniforms {
 
 struct NodeItem {
   pos  : vec4<f32>, // wx, liftY, wz, radius
-  info : vec4<f32>, // target, connected, flags, timer
+  info : vec4<f32>, // capCount, connected, flags, timer
 };
 
 struct EdgeItem {
   geom : vec4<f32>, // x0, z0, x1, z1
-  info : vec4<f32>, // count (0/1/2), animProgress, flashTimer, styleSeed
+  info : vec4<f32>, // count (0/1/2), animProgress, flashTimer, eflags
 };
 
-struct SushiItem {
+struct PropItem {
+  pos  : vec4<f32>, // wx, wy, wz, cellSize
+  info : vec4<f32>, // kind (1=roadblock, 2=passthrough), pflags, timer, seed
+};
+
+struct TravelerItem {
   pos  : vec4<f32>, // wx, wy, wz, yawAngle
-  info : vec4<f32>, // kind (0..3), scale, glow, edgeIdx
+  info : vec4<f32>, // variant (0..3), scale, glow, travelPhase
 };
 
-// Exact 1600-float ABI parity with sim/engine.go and src/main.ts (SCENE_BUFFER_BYTES = 1600 * 4)
+// Exact 1920-float ABI parity with sim/engine.go and src/main.ts (SCENE_BUFFER_BYTES = 1920 * 4)
 struct SceneData {
-  h0    : vec4<f32>, // elapsedSec, gridCols, gridRows, cellSize
-  h1    : vec4<f32>, // boardCenterX, boardCenterZ, nodeCount, edgeCount
-  h2    : vec4<f32>, // selectedNodeIdx, phase, themeIdx, victoryT
-  h3    : vec4<f32>, // sunDirX, sunDirY, sunDirZ, daylightFactor
-  h4    : vec4<f32>, // dragActive, dragFromX, dragFromZ, dragToX
-  h5    : vec4<f32>, // dragToZ, dragValid, dragTargetIdx, connectedRatio
-  h6    : vec4<f32>, // alertKind, alertTimer, isolatedFlash, moveCount
-  h7    : vec4<f32>, // boardHalfW, boardHalfH, sushiActiveCount, reserved
-  pal   : array<vec4<f32>, 8>,
-  nodes : array<NodeItem, 64>,
-  edges : array<EdgeItem, 96>,
-  sushi : array<SushiItem, 32>,
+  h0        : vec4<f32>, // elapsedSec, gridCols, gridRows, cellSize
+  h1        : vec4<f32>, // boardCenterX, boardCenterZ, nodeCount, edgeCount
+  h2        : vec4<f32>, // selectedNodeIdx, phase, themeIdx, victoryT
+  h3        : vec4<f32>, // sunDirX, sunDirY, sunDirZ, victoryWaveRadius
+  h4        : vec4<f32>, // dragActive, dragFromX, dragFromZ, dragToX
+  h5        : vec4<f32>, // dragToZ, dragValid, dragTargetIdx, connectedRatio
+  h6        : vec4<f32>, // alertKind, alertTimer, propCount, travelerActiveCount
+  h7        : vec4<f32>, // boardHalfW, boardHalfH, hoveredNodeIdx, hoveredEdgeIdx
+  pal       : array<vec4<f32>, 8>,
+  nodes     : array<NodeItem, 64>,
+  edges     : array<EdgeItem, 96>,
+  props     : array<PropItem, 32>,
+  travelers : array<TravelerItem, 40>,
 };
 
 @group(0) @binding(0) var<uniform> uRender : RenderUniforms;
@@ -93,7 +101,7 @@ fn valueNoise(p : vec2<f32>) -> f32 {
 }
 
 // ---------------------------------------------------------------------------
-// 2D Distance Helpers for Crisp Procedural Countdown Numerals (1..8) & Check
+// 2D Distance Helpers for Crisp Numerals (1..8), Checkmark (0) & Infinity (∞)
 // ---------------------------------------------------------------------------
 fn sdSegment(p : vec2<f32>, a : vec2<f32>, b : vec2<f32>) -> f32 {
   let pa = p - a;
@@ -107,7 +115,12 @@ fn sdBox2(p : vec2<f32>, b : vec2<f32>) -> f32 {
   return length(max(d, vec2<f32>(0.0))) + min(max(d.x, d.y), 0.0);
 }
 
-// Returns signed distance to crisp geometric numeral d in [1..8] or checkmark (d == 0)
+fn sdInfinity(p : vec2<f32>) -> f32 {
+  let cL = abs(length(p - vec2<f32>(-0.22, 0.0)) - 0.21);
+  let cR = abs(length(p - vec2<f32>( 0.22, 0.0)) - 0.21);
+  return min(cL, cR);
+}
+
 fn sdDigit(p : vec2<f32>, digit : i32) -> f32 {
   let w : f32 = 0.24;
   let h : f32 = 0.36;
@@ -119,7 +132,6 @@ fn sdDigit(p : vec2<f32>, digit : i32) -> f32 {
   let br = vec2<f32>( w, -h);
 
   if (digit <= 0) {
-    // Crisp checkmark emblem when station is fully satisfied
     let d1 = sdSegment(p, vec2<f32>(-0.26, -0.02), vec2<f32>(-0.05, -0.24));
     let d2 = sdSegment(p, vec2<f32>(-0.05, -0.24), vec2<f32>( 0.30,  0.24));
     return min(d1, d2);
@@ -131,54 +143,24 @@ fn sdDigit(p : vec2<f32>, digit : i32) -> f32 {
     return min(stem, min(serif, base));
   }
   if (digit == 2) {
-    let s1 = sdSegment(p, tl, tr);
-    let s2 = sdSegment(p, tr, mr);
-    let s3 = sdSegment(p, mr, ml);
-    let s4 = sdSegment(p, ml, bl);
-    let s5 = sdSegment(p, bl, br);
-    return min(min(s1, s2), min(s3, min(s4, s5)));
+    return min(min(sdSegment(p, tl, tr), sdSegment(p, tr, mr)), min(sdSegment(p, mr, ml), min(sdSegment(p, ml, bl), sdSegment(p, bl, br))));
   }
   if (digit == 3) {
-    let s1 = sdSegment(p, tl, tr);
-    let s2 = sdSegment(p, tr, br);
-    let s3 = sdSegment(p, vec2<f32>(-0.16, 0.0), mr);
-    let s4 = sdSegment(p, bl, br);
-    return min(min(s1, s2), min(s3, s4));
+    return min(min(sdSegment(p, tl, tr), sdSegment(p, tr, br)), min(sdSegment(p, vec2<f32>(-0.16, 0.0), mr), sdSegment(p, bl, br)));
   }
   if (digit == 4) {
-    let s1 = sdSegment(p, tl, ml);
-    let s2 = sdSegment(p, ml, mr);
-    let s3 = sdSegment(p, tr, br);
-    return min(s1, min(s2, s3));
+    return min(sdSegment(p, tl, ml), min(sdSegment(p, ml, mr), sdSegment(p, tr, br)));
   }
   if (digit == 5) {
-    let s1 = sdSegment(p, tr, tl);
-    let s2 = sdSegment(p, tl, ml);
-    let s3 = sdSegment(p, ml, mr);
-    let s4 = sdSegment(p, mr, br);
-    let s5 = sdSegment(p, br, bl);
-    return min(min(s1, s2), min(s3, min(s4, s5)));
+    return min(min(sdSegment(p, tr, tl), sdSegment(p, tl, ml)), min(sdSegment(p, ml, mr), min(sdSegment(p, mr, br), sdSegment(p, br, bl))));
   }
   if (digit == 6) {
-    let s1 = sdSegment(p, tr, tl);
-    let s2 = sdSegment(p, tl, bl);
-    let s3 = sdSegment(p, bl, br);
-    let s4 = sdSegment(p, br, mr);
-    let s5 = sdSegment(p, mr, ml);
-    return min(min(s1, s2), min(s3, min(s4, s5)));
+    return min(min(sdSegment(p, tr, tl), sdSegment(p, tl, bl)), min(sdSegment(p, bl, br), min(sdSegment(p, br, mr), sdSegment(p, mr, ml))));
   }
   if (digit == 7) {
-    let s1 = sdSegment(p, tl, tr);
-    let s2 = sdSegment(p, tr, vec2<f32>(-0.04, -h));
-    return min(s1, s2);
+    return min(sdSegment(p, tl, tr), sdSegment(p, tr, vec2<f32>(-0.04, -h)));
   }
-  // digit == 8
-  let s1 = sdSegment(p, tl, tr);
-  let s2 = sdSegment(p, tr, br);
-  let s3 = sdSegment(p, br, bl);
-  let s4 = sdSegment(p, bl, tl);
-  let s5 = sdSegment(p, ml, mr);
-  return min(min(s1, s2), min(min(s3, s4), s5));
+  return min(min(sdSegment(p, tl, tr), sdSegment(p, tr, br)), min(min(sdSegment(p, br, bl), sdSegment(p, bl, tl)), sdSegment(p, ml, mr)));
 }
 
 // ---------------------------------------------------------------------------
@@ -189,9 +171,7 @@ fn intersectAABB(ro : vec3<f32>, invRd : vec3<f32>, bmin : vec3<f32>, bmax : vec
   let t1 = (bmax - ro) * invRd;
   let tmin = min(t0, t1);
   let tmax = max(t0, t1);
-  let enter = max(max(tmin.x, tmin.y), tmin.z);
-  let exit  = min(min(tmax.x, tmax.y), tmax.z);
-  return vec2<f32>(enter, exit);
+  return vec2<f32>(max(max(tmin.x, tmin.y), tmin.z), min(min(tmax.x, tmax.y), tmax.z));
 }
 
 fn boxNormal(hitP : vec3<f32>, bmin : vec3<f32>, bmax : vec3<f32>) -> vec3<f32> {
@@ -208,13 +188,10 @@ fn boxNormal(hitP : vec3<f32>, bmin : vec3<f32>, bmax : vec3<f32>) -> vec3<f32> 
   return vec3<f32>(0.0, 0.0, select(-1.0, 1.0, p.z >= 0.0));
 }
 
-// Intersects a vertical cylinder centered at (cx, cz) spanning y in [y0, y1] with radius r
-// Returns (tHit, isTopFace: 1.0 if top cap else 0.0)
 fn intersectCylinderY(ro : vec3<f32>, rd : vec3<f32>, cx : f32, cz : f32, y0 : f32, y1 : f32, r : f32) -> vec2<f32> {
   var bestT : f32 = 1e9;
   var isTop : f32 = 0.0;
 
-  // Top cap plane y = y1
   if (abs(rd.y) > 1e-5) {
     let tCap = (y1 - ro.y) / rd.y;
     if (tCap > 0.0 && tCap < bestT) {
@@ -227,7 +204,6 @@ fn intersectCylinderY(ro : vec3<f32>, rd : vec3<f32>, cx : f32, cz : f32, y0 : f
     }
   }
 
-  // Curved side wall
   let ox = ro.x - cx;
   let oz = ro.z - cz;
   let a = rd.x * rd.x + rd.z * rd.z;
@@ -248,7 +224,6 @@ fn intersectCylinderY(ro : vec3<f32>, rd : vec3<f32>, cx : f32, cz : f32, y0 : f
   return vec2<f32>(bestT, isTop);
 }
 
-// Fast soft contact shadow on the wooden tabletop from nearby stations & belts
 fn computeTableShadow(p : vec3<f32>, sunDir : vec3<f32>, halfW : f32, halfH : f32, boardOffZ : f32) -> f32 {
   if (abs(p.x) > halfW + 0.28 || abs(p.z - boardOffZ) > halfH + 0.28) {
     return 1.0;
@@ -266,12 +241,24 @@ fn computeTableShadow(p : vec3<f32>, sunDir : vec3<f32>, halfW : f32, halfH : f3
     }
     let d = length(sp - nd.pos.xz) - r;
     if (d < 0.09) {
-      let s = smoothstep(-0.02, 0.085, d);
-      sh = min(sh, mix(0.42, 1.0, s));
+      sh = min(sh, mix(0.42, 1.0, smoothstep(-0.02, 0.085, d)));
     }
     let dAO = length(p.xz - nd.pos.xz) - r;
     if (dAO < 0.05) {
       sh = min(sh, mix(0.55, 1.0, smoothstep(-0.01, 0.05, dAO)));
+    }
+  }
+
+  let pCount = i32(scene.h6.z);
+  for (var i : i32 = 0; i < pCount; i = i + 1) {
+    let pr = scene.props[i];
+    let halfS = pr.pos.w * 0.36;
+    if (abs(sp.x - pr.pos.x) > halfS + 0.12 || abs(sp.y - pr.pos.z) > halfS + 0.12) {
+      continue;
+    }
+    let d = sdBox2(sp - pr.pos.xz, vec2<f32>(halfS));
+    if (d < 0.08) {
+      sh = min(sh, mix(0.48, 1.0, smoothstep(-0.02, 0.08, d)));
     }
   }
 
@@ -284,15 +271,12 @@ fn computeTableShadow(p : vec3<f32>, sunDir : vec3<f32>, halfW : f32, halfH : f3
     if (cnt <= 0) {
       continue;
     }
-    let a = ed.geom.xy;
-    let b = ed.geom.zw;
-    let dSeg = sdSegment(p.xz + shiftXZ * 0.4, a, b);
+    let dSeg = sdSegment(p.xz + shiftXZ * 0.4, ed.geom.xy, ed.geom.zw);
     let w = select(beltHalfW * 0.85, beltHalfW * 1.65, cnt == 2);
     if (dSeg < w + 0.04) {
-      sh = min(sh, mix(0.62, 1.0, smoothstep(w * 0.6, w + 0.04, dSeg)));
+      sh = min(sh, mix(0.64, 1.0, smoothstep(w * 0.6, w + 0.04, dSeg)));
     }
   }
-
   return sh;
 }
 
@@ -304,9 +288,10 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
   let aspect = uRender.resolution.x / max(uRender.resolution.y, 1.0);
   let ndc = in.uv * 2.0 - vec2<f32>(1.0, 1.0);
 
-  // Camera matching src/camera.ts exactly
-  let camPos = vec3<f32>(0.0, 12.8, 2.15);
-  let camTarget = vec3<f32>(0.0, 0.0, 0.08);
+  // Aspect-aware camera matching src/camera.ts exactly!
+  let tLand = clamp((aspect - 0.62) / 0.72, 0.0, 1.0);
+  let camPos = vec3<f32>(0.0, mix(12.8, 7.35, tLand), mix(2.15, 1.32, tLand));
+  let camTarget = vec3<f32>(0.0, 0.0, 0.06);
   let forward = normalize(camTarget - camPos);
   let right = normalize(cross(forward, vec3<f32>(0.0, 1.0, 0.0)));
   let up = cross(right, forward);
@@ -321,14 +306,14 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
   let invRd = 1.0 / select(rd, vec3<f32>(1e-5), abs(rd) < vec3<f32>(1e-5));
 
   // Linearized theme palette
-  let cWood     = toLinear(scene.pal[0].rgb);
-  let cFrame    = toLinear(scene.pal[1].rgb);
-  let cPlate    = toLinear(scene.pal[2].rgb);
-  let cVermil   = toLinear(scene.pal[3].rgb);
-  let cJade     = toLinear(scene.pal[4].rgb);
-  let cBelt     = toLinear(scene.pal[5].rgb);
-  let cGold     = toLinear(scene.pal[6].rgb);
-  let cCrimson  = toLinear(scene.pal[7].rgb);
+  let cDeck    = toLinear(scene.pal[0].rgb);
+  let cFrame   = toLinear(scene.pal[1].rgb);
+  let cPlate   = toLinear(scene.pal[2].rgb);
+  let cActive  = toLinear(scene.pal[3].rgb);
+  let cJade    = toLinear(scene.pal[4].rgb);
+  let cTrack   = toLinear(scene.pal[5].rgb);
+  let cGold    = toLinear(scene.pal[6].rgb);
+  let cCrimson = toLinear(scene.pal[7].rgb);
 
   let elapsed   = scene.h0.x;
   let cellSize  = scene.h0.w;
@@ -336,21 +321,26 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
   let nodeCount = i32(scene.h1.z);
   let edgeCount = i32(scene.h1.w);
   let phase     = i32(scene.h2.y + 0.5);
+  let themeIdx  = i32(scene.h2.z + 0.5);
+  let victoryT  = scene.h2.w;
   let sunDir    = normalize(scene.h3.xyz);
+  let waveRad   = scene.h3.w;
+  let propCount = i32(scene.h6.z);
+  let travCount = i32(scene.h6.w);
   let halfW     = scene.h7.x;
   let halfH     = scene.h7.y;
+  let hovEdge   = i32(scene.h7.w + select(-0.5, 0.5, scene.h7.w >= 0.0));
 
-  // Hit record
   var bestT : f32 = 1e9;
   var hitN = vec3<f32>(0.0, 1.0, 0.0);
   var hitAlbedo = cFrame;
   var hitRough : f32 = 0.55;
   var hitMetal : f32 = 0.0;
   var hitEmissive = vec3<f32>(0.0);
-  var hitKind : i32 = 0; // 0=table, 1=frame, 2=belt, 3=station, 4=sushi
+  var hitKind : i32 = 0; // 0=deck, 1=frame, 2=track, 3=station, 4=traveler, 5=prop
 
   // -------------------------------------------------------------------------
-  // 1. Base Hinoki Wood Counter & Smoked Walnut Frame Plane (y = 0.0)
+  // 1. Base Theme Surface Plane (y = 0.0)
   // -------------------------------------------------------------------------
   if (rd.y < -1e-4) {
     let tPlane = -ro.y / rd.y;
@@ -362,54 +352,92 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
       let dFrame = sdBox2(lp, vec2<f32>(halfW + 0.19, halfH + 0.19));
 
       if (dBoard <= 0.0) {
-        // Warm Hinoki cypress wood grain inside the 9x9 deck
-        let grain = valueNoise(vec2<f32>(lp.x * 2.2, lp.y * 16.0)) * 0.55 +
-                    sin(lp.y * 42.0 + valueNoise(lp * 3.5) * 4.0) * 0.08;
-        var woodCol = cWood * (0.88 + 0.20 * grain);
-
-        // Subtle recessed bamboo grid grooves aligning the 9x9 stations
-        let gx = abs(fract((lp.x + halfW) / cellSize) - 0.5) * cellSize;
-        let gz = abs(fract((lp.y + halfH) / cellSize) - 0.5) * cellSize;
         let cellEdgeX = abs(fract((lp.x + halfW) / cellSize + 0.5) - 0.5) * cellSize;
         let cellEdgeZ = abs(fract((lp.y + halfH) / cellSize + 0.5) - 0.5) * cellSize;
         let gridLine = smoothstep(0.004, 0.011, min(cellEdgeX, cellEdgeZ));
-        woodCol = mix(cFrame * 0.55, woodCol, 0.72 + 0.28 * gridLine);
+        let gx = abs(fract((lp.x + halfW) / cellSize) - 0.5) * cellSize;
+        let gz = abs(fract((lp.y + halfH) / cellSize) - 0.5) * cellSize;
+        let centerDot = smoothstep(0.016, 0.030, length(vec2<f32>(gx, gz)));
 
-        // Soft recessed intersection dot at grid cell centers
-        let centerDot = smoothstep(0.018, 0.032, length(vec2<f32>(gx, gz)));
-        woodCol = mix(cWood * 0.78, woodCol, 0.55 + 0.45 * centerDot);
-
-        // Inner bevel shadow near the walnut border frame
-        let innerEdge = smoothstep(-0.10, 0.0, dBoard);
-        woodCol *= mix(1.0, 0.68, innerEdge);
-
-        hitAlbedo = woodCol;
-        hitRough = 0.42;
-        hitKind = 0;
-      } else if (dFrame <= 0.0) {
-        // Raised smoked walnut frame bezel (approximate height bump)
-        let grain = valueNoise(vec2<f32>(lp.x * 12.0, lp.y * 12.0));
-        hitAlbedo = cFrame * (0.90 + 0.22 * grain);
-        // Thin inlaid brass trim line along frame center
-        let trim = abs(dFrame + 0.065);
-        if (trim < 0.011) {
-          hitAlbedo = mix(cGold * 0.85, hitAlbedo, smoothstep(0.004, 0.011, trim));
-          hitMetal = 0.65;
-          hitRough = 0.25;
+        if (themeIdx == 0) {
+          // Theme 0: Oiled Hinoki Cypress Wood Counter
+          let grain = valueNoise(vec2<f32>(lp.x * 2.2, lp.y * 16.0)) * 0.55 +
+                      sin(lp.y * 42.0 + valueNoise(lp * 3.5) * 4.0) * 0.08;
+          var col = cDeck * (0.88 + 0.20 * grain);
+          col = mix(cFrame * 0.55, col, 0.72 + 0.28 * gridLine);
+          col = mix(cDeck * 0.78, col, 0.55 + 0.45 * centerDot);
+          hitAlbedo = col;
+          hitRough = 0.40;
+        } else if (themeIdx == 1) {
+          // Theme 1: Sparkling Animated Turquoise Koi Lagoon with Caustics!
+          let w1 = sin(lp.x * 7.5 + elapsed * 1.8 + sin(lp.y * 5.0 - elapsed * 1.1));
+          let w2 = cos(lp.y * 8.5 - elapsed * 1.5 + cos(lp.x * 6.0 + elapsed * 0.9));
+          let caustics = pow(clamp(0.5 + 0.28 * (w1 + w2), 0.0, 1.0), 3.0);
+          let depthGrad = mix(0.78, 1.12, clamp(1.0 - length(lp) * 0.16, 0.0, 1.0));
+          var col = cDeck * depthGrad + toLinear(vec3<f32>(0.42, 0.88, 0.96)) * caustics * 0.28;
+          col = mix(col * 0.82, col, 0.76 + 0.24 * gridLine);
+          hitAlbedo = col;
+          hitN = normalize(vec3<f32>(w1 * 0.05, 1.0, w2 * 0.05));
+          hitRough = 0.14;
+          hitMetal = 0.06;
+        } else if (themeIdx == 2) {
+          // Theme 2: Architectural City Plaza Concrete Pavers
+          let noise = valueNoise(lp * 18.0);
+          var col = cDeck * (0.90 + 0.14 * noise);
+          col = mix(cFrame * 0.68, col, 0.68 + 0.32 * gridLine);
+          col = mix(cDeck * 0.85, col, 0.65 + 0.35 * centerDot);
+          hitAlbedo = col;
+          hitRough = 0.64;
         } else {
-          hitRough = 0.36;
+          // Theme 3: Brushed Industrial Steel Workshop Floor
+          let brush = valueNoise(vec2<f32>(lp.x * 28.0, lp.y * 4.0));
+          var col = cDeck * (0.88 + 0.18 * brush);
+          col = mix(cFrame * 0.58, col, 0.66 + 0.34 * gridLine);
+          // Subtle corner rivet dots at cell corners
+          let rivet = smoothstep(0.015, 0.024, length(vec2<f32>(cellEdgeX, cellEdgeZ)));
+          col = mix(cFrame * 0.75, col, 0.55 + 0.45 * rivet);
+          hitAlbedo = col;
+          hitRough = 0.34;
+          hitMetal = 0.22;
         }
+
+        let innerEdge = smoothstep(-0.10, 0.0, dBoard);
+        hitAlbedo *= mix(1.0, 0.66, innerEdge);
+        hitKind = 0;
+
+        // Graphic Highlight: Radial completion shimmer wave expanding across the board on solve!
+        if (phase == 1 && victoryT < 0.98) {
+          let distCenter = length(lp);
+          let ring = 1.0 - smoothstep(0.0, 0.32, abs(distCenter - waveRad));
+          hitEmissive += mix(cJade, cGold, 0.4) * ring * (1.0 - victoryT) * 0.45;
+        }
+      } else if (dFrame <= 0.0) {
+        let grain = valueNoise(lp * 12.0);
+        hitAlbedo = cFrame * (0.90 + 0.20 * grain);
+        hitRough = 0.36;
         hitKind = 1;
       } else {
-        // Surrounding dark izakaya slate-walnut counter top with subtle woven tatami texture
-        let weave = sin(p.x * 26.0) * sin(p.z * 26.0) * 0.05;
-        let vig = clamp(1.0 - length(lp) * 0.085, 0.42, 1.0);
+        // Atmospheric surrounding background surface
+        let weave = sin(p.x * 22.0) * sin(p.z * 22.0) * 0.04;
+        let vig = clamp(1.0 - length(lp) * 0.075, 0.36, 1.0);
         hitAlbedo = cFrame * (0.48 + weave) * vig;
         hitRough = 0.62;
         hitKind = 0;
       }
 
-      // Live rubber-band conveyor preview when dragging from a station
+      // PC Hover Corridor Guide Rail (for empty hovered candidate corridors!)
+      if (hovEdge >= 0 && hovEdge < edgeCount && scene.h4.x < 0.5) {
+        let he = scene.edges[hovEdge];
+        if (i32(he.info.x + 0.5) == 0) {
+          let dHov = sdSegment(p.xz, he.geom.xy, he.geom.zw);
+          if (dHov < cellSize * 0.13) {
+            let mask = 1.0 - smoothstep(cellSize * 0.04, cellSize * 0.13, dHov);
+            hitEmissive += cGold * mask * 0.36;
+          }
+        }
+      }
+
+      // Live rubber-band drag preview guide
       if (scene.h4.x > 0.5) {
         let pA = scene.h4.yz;
         let pB = vec2<f32>(scene.h4.w, scene.h5.x);
@@ -424,24 +452,24 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
     }
   }
 
-  // Board-volume bounding box early-out: skips 3D loops for >55% of portrait pixels outside the counter
+  // Board-volume bounding box early-out
   let boardVolHit = intersectAABB(
     ro,
     invRd,
     vec3<f32>(-halfW - 0.24, 0.0, boardOffZ - halfH - 0.24),
-    vec3<f32>( halfW + 0.24, 0.24, boardOffZ + halfH + 0.24),
+    vec3<f32>( halfW + 0.24, 0.26, boardOffZ + halfH + 0.24),
   );
   if (boardVolHit.x <= boardVolHit.y && boardVolHit.y > 0.0) {
+
   // -------------------------------------------------------------------------
-  // 2. Raised 3D Walnut Counter Frame Rails (for true 3D depth)
+  // 2. Raised 3D Themed Frame Rails
   // -------------------------------------------------------------------------
   {
     let outerX = halfW + 0.19;
     let outerZ = halfH + 0.19;
     let innerX = halfW + 0.06;
     let innerZ = halfH + 0.06;
-    let fh : f32 = 0.065;
-    // 4 frame border bars: top, bottom, left, right
+    let fh : f32 = 0.068;
     var fmins = array<vec3<f32>, 4>(
       vec3<f32>(-outerX, 0.0, boardOffZ - outerZ),
       vec3<f32>(-outerX, 0.0, boardOffZ + innerZ),
@@ -462,17 +490,23 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
         hitN = boxNormal(hp, fmins[fi], fmaxs[fi]);
         let grain = valueNoise(hp.xz * 14.0);
         hitAlbedo = cFrame * (0.95 + 0.25 * grain);
-        hitRough = 0.34;
-        hitMetal = 0.05;
+        hitRough = select(0.34, 0.26, themeIdx == 3);
+        hitMetal = select(0.05, 0.45, themeIdx == 3);
         hitEmissive = vec3<f32>(0.0);
-        // Brass corner accent pins
         let lp = abs(vec2<f32>(hp.x, hp.z - boardOffZ));
         if (lp.x > innerX + 0.01 && lp.y > innerZ + 0.01) {
-          let pinD = length(lp - vec2<f32>(innerX + 0.065, innerZ + 0.065));
-          if (pinD < 0.028) {
-            hitAlbedo = cGold;
-            hitMetal = 0.85;
-            hitRough = 0.18;
+          if (themeIdx == 3) {
+            // Factory hazard diagonal corner stripes!
+            let stripe = step(0.5, fract((lp.x + lp.y) * 16.0));
+            hitAlbedo = mix(toLinear(vec3<f32>(0.12, 0.12, 0.13)), cGold, stripe);
+            hitRough = 0.30;
+          } else {
+            let pinD = length(lp - vec2<f32>(innerX + 0.065, innerZ + 0.065));
+            if (pinD < 0.028) {
+              hitAlbedo = cGold;
+              hitMetal = 0.85;
+              hitRough = 0.18;
+            }
           }
         }
         hitKind = 1;
@@ -481,7 +515,7 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
   }
 
   // -------------------------------------------------------------------------
-  // 3. 3D Stainless-Steel & Slatted Rubber Conveyor Belts (Single & Twin)
+  // 3. 3D Themed Tracks (Conveyors / Waterways / Asphalt Roads / Rollers)
   // -------------------------------------------------------------------------
   let laneOffset = cellSize * 0.115;
   let laneHalfW = cellSize * 0.075;
@@ -496,6 +530,8 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
     }
     let anim = clamp(ed.info.y, 0.05, 1.0);
     let flash = ed.info.z;
+    let eflags = i32(ed.info.w + 0.5);
+    let isHoveredEdge = (eflags & 1) != 0;
 
     let a = ed.geom.xy;
     let b = ed.geom.zw;
@@ -516,17 +552,13 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
       var bmin : vec3<f32>;
       var bmax : vec3<f32>;
       if (isHoriz) {
-        let minX = min(p0.x, p1.x);
-        let maxX = max(p0.x, p1.x);
         let cz = a.y + off;
-        bmin = vec3<f32>(minX, 0.0, cz - laneHalfW);
-        bmax = vec3<f32>(maxX, beltHeight, cz + laneHalfW);
+        bmin = vec3<f32>(min(p0.x, p1.x), 0.0, cz - laneHalfW);
+        bmax = vec3<f32>(max(p0.x, p1.x), beltHeight, cz + laneHalfW);
       } else {
-        let minZ = min(p0.y, p1.y);
-        let maxZ = max(p0.y, p1.y);
         let cx = a.x + off;
-        bmin = vec3<f32>(cx - laneHalfW, 0.0, minZ);
-        bmax = vec3<f32>(cx + laneHalfW, beltHeight, maxZ);
+        bmin = vec3<f32>(cx - laneHalfW, 0.0, min(p0.y, p1.y));
+        bmax = vec3<f32>(cx + laneHalfW, beltHeight, max(p0.y, p1.y));
       }
 
       let tBelt = intersectAABB(ro, invRd, bmin, bmax);
@@ -535,8 +567,8 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
         let hp = ro + rd * tBelt.x;
         hitN = boxNormal(hp, bmin, bmax);
         hitKind = 2;
+        hitEmissive = vec3<f32>(0.0);
 
-        // Distance from lane centerline across width, and along travel axis
         var across : f32;
         var along : f32;
         if (isHoriz) {
@@ -547,32 +579,71 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
           along = hp.z;
         }
 
-        if (across > 0.74) {
-          // Brushed stainless-steel outer conveyor guide rails
-          hitAlbedo = toLinear(vec3<f32>(0.76, 0.79, 0.84));
-          hitMetal = 0.85;
-          hitRough = 0.22;
-          hitEmissive = vec3<f32>(0.0);
-        } else {
-          // Animated dark charcoal slatted rubber conveyor track
-          let slatPhase = fract(along * 16.0 - elapsed * beltSpeed * 3.8 * dirSign);
-          let slatGroove = smoothstep(0.06, 0.16, slatPhase) * smoothstep(0.94, 0.84, slatPhase);
-          var trackCol = cBelt * (0.62 + 0.52 * slatGroove);
-
-          // Subtle directional chevron indicator down center of belt
-          let chev = abs(fract((along - elapsed * beltSpeed * 0.24 * dirSign) * 5.0) - 0.5);
-          if (across < 0.24 && chev < 0.08) {
-            let accent = select(cGold * 0.55, cJade * 0.75, phase == 1);
-            trackCol = mix(trackCol, accent, 0.45);
+        if (themeIdx == 0) {
+          // Wood + Sushi: Brushed stainless steel rails + slatted dark conveyor belt
+          if (across > 0.74) {
+            hitAlbedo = toLinear(vec3<f32>(0.76, 0.79, 0.84));
+            hitMetal = 0.85;
+            hitRough = 0.22;
+          } else {
+            let slatPhase = fract(along * 16.0 - elapsed * beltSpeed * 3.8 * dirSign);
+            let slatGroove = smoothstep(0.06, 0.16, slatPhase) * smoothstep(0.94, 0.84, slatPhase);
+            var trackCol = cTrack * (0.62 + 0.52 * slatGroove);
+            let chev = abs(fract((along - elapsed * beltSpeed * 0.24 * dirSign) * 5.0) - 0.5);
+            if (across < 0.24 && chev < 0.08) {
+              trackCol = mix(trackCol, select(cGold * 0.55, cJade * 0.75, phase == 1), 0.45);
+            }
+            hitAlbedo = trackCol;
+            hitMetal = 0.12;
+            hitRough = 0.48;
           }
-
-          hitAlbedo = trackCol;
-          hitMetal = 0.12;
-          hitRough = 0.48;
-          hitEmissive = vec3<f32>(0.0);
+        } else if (themeIdx == 1) {
+          // Water + Fish: Warm cedar dock bumpers flanking flowing turquoise canal water!
+          if (across > 0.72) {
+            hitAlbedo = toLinear(vec3<f32>(0.64, 0.46, 0.28));
+            hitMetal = 0.02;
+            hitRough = 0.52;
+          } else {
+            let ripple = sin(along * 22.0 - elapsed * beltSpeed * 5.2 * dirSign) * 0.5 + 0.5;
+            let foam = smoothstep(0.75, 0.96, ripple) * (1.0 - across);
+            hitAlbedo = mix(cTrack, toLinear(vec3<f32>(0.44, 0.90, 0.96)), foam * 0.45 + 0.12);
+            hitMetal = 0.06;
+            hitRough = 0.16;
+          }
+        } else if (themeIdx == 2) {
+          // Roads + Cars: Concrete curb shoulders + matte asphalt + crisp dashed road stripes!
+          if (across > 0.80) {
+            hitAlbedo = toLinear(vec3<f32>(0.74, 0.76, 0.78));
+            hitMetal = 0.02;
+            hitRough = 0.65;
+          } else {
+            var roadCol = cTrack * (0.86 + 0.16 * valueNoise(hp.xz * 42.0));
+            let dash = step(0.45, fract(along * 7.5));
+            if (across < 0.13 && dash > 0.5) {
+              roadCol = mix(toLinear(vec3<f32>(0.96, 0.94, 0.88)), cGold, select(0.0, 0.7, cnt == 2));
+            }
+            hitAlbedo = roadCol;
+            hitMetal = 0.02;
+            hitRough = 0.72;
+          }
+        } else {
+          // Factory + Packages: Yellow hazard rails + ribbed steel industrial rollers!
+          if (across > 0.74) {
+            let haz = step(0.5, fract(along * 12.0));
+            hitAlbedo = mix(toLinear(vec3<f32>(0.22, 0.24, 0.26)), cGold, haz * 0.85);
+            hitMetal = 0.45;
+            hitRough = 0.30;
+          } else {
+            let roller = sin((along * 26.0 - elapsed * beltSpeed * 5.0 * dirSign) * 2.0) * 0.5 + 0.5;
+            hitAlbedo = mix(cTrack * 0.65, toLinear(vec3<f32>(0.68, 0.72, 0.76)), roller * 0.62);
+            hitMetal = 0.65;
+            hitRough = 0.26;
+          }
         }
 
-        // Guardrail crossing blocker crimson pulse!
+        if (isHoveredEdge) {
+          hitEmissive += cGold * 0.18;
+        }
         if (flash > 0.01) {
           let pulse = 0.5 + 0.5 * sin(elapsed * 28.0);
           hitEmissive += cCrimson * clamp(flash * 1.4, 0.0, 1.0) * (0.55 + 0.45 * pulse);
@@ -582,7 +653,97 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
   }
 
   // -------------------------------------------------------------------------
-  // 4. 3D Glazed Ceramic Sushi Stations (Dashed Capacity Ring + Countdown)
+  // 3b. Special Props: 3D Roadblocks (kind=1) & Passthrough Overpasses (kind=2)
+  // -------------------------------------------------------------------------
+  let tableApproxP = ro + rd * bestT;
+  for (var i : i32 = 0; i < propCount; i = i + 1) {
+    let pr = scene.props[i];
+    let px = pr.pos.x;
+    let pz = pr.pos.z;
+    let cs = pr.pos.w;
+    let kind = i32(pr.info.x + 0.5);
+    let pflags = i32(pr.info.y + 0.5);
+    if (abs(tableApproxP.x - px) > cs * 0.62 || abs(tableApproxP.z - pz) > cs * 0.62) {
+      continue;
+    }
+
+    if (kind == 1) {
+      // ROADBLOCK: Impassable 3D obstacle themed per world!
+      let hs = cs * 0.34;
+      let bmin = vec3<f32>(px - hs, 0.0, pz - hs);
+      let bmax = vec3<f32>(px + hs, 0.095, pz + hs);
+      let tRb = intersectAABB(ro, invRd, bmin, bmax);
+      if (tRb.x > 0.0 && tRb.x <= tRb.y && tRb.x < bestT) {
+        bestT = tRb.x;
+        let hp = ro + rd * tRb.x;
+        hitN = boxNormal(hp, bmin, bmax);
+        hitKind = 5;
+        hitEmissive = vec3<f32>(0.0);
+        let lx = (hp.x - px) / hs;
+        let lz = (hp.z - pz) / hs;
+
+        if (themeIdx == 0) {
+          // Carved dark cedar & moss garden block
+          let moss = smoothstep(0.2, 0.7, valueNoise(hp.xz * 18.0));
+          hitAlbedo = mix(toLinear(vec3<f32>(0.24, 0.17, 0.13)), toLinear(vec3<f32>(0.26, 0.46, 0.24)), moss * step(0.06, hp.y));
+          hitRough = 0.62;
+          hitMetal = 0.0;
+        } else if (themeIdx == 1) {
+          // Craggy lagoon reef boulder
+          let rock = valueNoise(hp.xz * 22.0);
+          hitAlbedo = toLinear(vec3<f32>(0.36, 0.40, 0.42)) * (0.78 + 0.38 * rock);
+          hitRough = 0.74;
+          hitMetal = 0.0;
+        } else if (themeIdx == 2) {
+          // Orange & white diagonal traffic barricade
+          let stripe = step(0.5, fract((lx + lz) * 2.5));
+          hitAlbedo = mix(toLinear(vec3<f32>(0.94, 0.94, 0.92)), toLinear(vec3<f32>(0.96, 0.42, 0.10)), stripe);
+          hitRough = 0.42;
+          hitMetal = 0.04;
+        } else {
+          // Industrial steel X-braced cargo crate
+          let xMark = min(abs(lx - lz), abs(lx + lz));
+          let border = max(abs(lx), abs(lz));
+          let rib = step(0.76, border) + (1.0 - step(0.18, xMark));
+          hitAlbedo = mix(toLinear(vec3<f32>(0.42, 0.36, 0.28)), toLinear(vec3<f32>(0.22, 0.24, 0.26)), clamp(rib, 0.0, 1.0));
+          hitRough = 0.45;
+          hitMetal = 0.32;
+        }
+      }
+    } else if (kind == 2) {
+      // PASSTHROUGH OVERPASS: Elevated horizontal bridge deck spanning over the vertical underpass!
+      let bridgeW = cs * 0.48;
+      let bridgeD = cs * 0.24;
+      let bmin = vec3<f32>(px - bridgeW, 0.046, pz - bridgeD);
+      let bmax = vec3<f32>(px + bridgeW, 0.092, pz + bridgeD);
+      let tBr = intersectAABB(ro, invRd, bmin, bmax);
+      if (tBr.x > 0.0 && tBr.x <= tBr.y && tBr.x < bestT) {
+        bestT = tBr.x;
+        let hp = ro + rd * tBr.x;
+        hitN = boxNormal(hp, bmin, bmax);
+        hitKind = 5;
+        let across = abs(hp.z - pz) / bridgeD;
+        let hasCross = (pflags & 3) == 3;
+        if (across > 0.74) {
+          // Bright architectural bridge side guardrails
+          hitAlbedo = select(cGold, toLinear(vec3<f32>(0.88, 0.90, 0.94)), themeIdx == 2);
+          hitMetal = 0.72;
+          hitRough = 0.24;
+          hitEmissive = cGold * select(0.12, 0.32, hasCross);
+        } else {
+          // Bridge upper deck with crisp cross-arrows / deck slats
+          let slats = smoothstep(0.2, 0.8, sin((hp.x - px) * 55.0) * 0.5 + 0.5);
+          hitAlbedo = mix(cTrack * 0.9, cPlate * 0.75, slats * 0.35);
+          hitMetal = 0.25;
+          hitRough = 0.38;
+          hitEmissive = select(vec3<f32>(0.0), cJade * 0.14, hasCross);
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. 3D Stations (Dashed Capacity Ring, Countdown, Limitless ∞, Port Guards)
   // -------------------------------------------------------------------------
   let tableApprox = ro + rd * bestT;
   for (var i : i32 = 0; i < nodeCount; i = i + 1) {
@@ -616,70 +777,103 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
       let isIsolated  = (flags & 4) != 0;
       let isError     = (flags & 8) != 0;
       let isNeighbor  = (flags & 16) != 0;
+      let isLimitless = (flags & 32) != 0;
+      let dirMask     = (flags >> 6) & 15;
+      let isHovered   = (flags & 1024) != 0;
 
       hitKind = 3;
       hitEmissive = vec3<f32>(0.0);
 
       if (cylHit.y > 0.5) {
-        // Top ceramic dish surface with subtle concave saucer normal!
         let rimSlope = smoothstep(0.55, 0.96, radN) * 0.22;
         let radialDir = normalize(vec2<f32>(localX, localZ) + vec2<f32>(1e-5, 0.0));
         hitN = normalize(vec3<f32>(-radialDir.x * rimSlope, 1.0, -radialDir.y * rimSlope));
 
         var col = cPlate;
-        hitRough = 0.16;
-        hitMetal = 0.04;
+        hitRough = select(0.18, 0.36, themeIdx == 1 || themeIdx == 2);
+        hitMetal = select(0.04, 0.25, themeIdx == 3);
+        col *= mix(0.95, 1.02, smoothstep(0.0, 0.62, radN));
 
-        // Subtle warm saucer shading in center well
-        let wellShade = mix(0.95, 1.02, smoothstep(0.0, 0.62, radN));
-        col *= wellShade;
-
-        // Thin porcelain lip rim highlight
         if (radN > 0.91) {
           col = mix(col, cPlate * 0.80, smoothstep(0.91, 1.0, radN));
         }
 
-        // --- OUTER SEGMENTED / DASHED CAPACITY RING (User's signature design!) ---
-        if (radN >= 0.63 && radN <= 0.89) {
-          // Angle starting from 12 o'clock (-Z is UP on screen), going clockwise (+X is right)
-          let ang = atan2(localX, -localZ);
-          let normAng = fract(ang / TWO_PI + 1.0); // [0, 1) clockwise from top
-          let segF = normAng * f32(max(capCount, 1));
-          let segIdx = i32(floor(segF));
-          let segLocal = fract(segF);
+        // --- OUTER CAPACITY RING (Dashed for numbered nodes; Continuous Golden/Jade Halo for Limitless ∞) ---
+        let ang = atan2(localX, -localZ); // 0 at North (-Z), clockwise (+X)
+        let normAng = fract(ang / TWO_PI + 1.0);
 
-          // Crisp angular dash gap between capacity segments
-          let gapFrac = select(0.11, 0.15, capCount <= 2);
-          let edgeFade = smoothstep(gapFrac * 0.45, gapFrac * 0.72, segLocal) *
-                         smoothstep(1.0 - gapFrac * 0.45, 1.0 - gapFrac * 0.72, segLocal);
-          let radialFade = smoothstep(0.63, 0.66, radN) * smoothstep(0.89, 0.86, radN);
-          let segMask = edgeFade * radialFade;
-
-          let isFilled = segIdx < connected;
-          var segCol : vec3<f32>;
-          if (isFilled) {
-            segCol = select(cVermil, cJade, isSatisfied);
-            if (isIsolated) {
-              segCol = mix(cGold, cCrimson, 0.5 + 0.5 * sin(elapsed * 8.0));
-            }
-            hitEmissive += segCol * segMask * select(0.16, 0.28, isSatisfied);
+        if (radN >= 0.63 && radN <= 0.87) {
+          let radialFade = smoothstep(0.63, 0.66, radN) * smoothstep(0.87, 0.84, radN);
+          if (isLimitless) {
+            // Limitless Node (∞): Smooth unbroken shimmering gold -> emerald halo
+            let shimmer = 0.85 + 0.15 * sin(ang * 4.0 + elapsed * 3.5);
+            let ringCol = select(cGold * shimmer, cJade * shimmer, isSatisfied);
+            col = mix(col, ringCol, radialFade);
+            hitEmissive += ringCol * radialFade * select(0.24, 0.34, isSatisfied);
           } else {
-            // Unfilled recessed dark dash slot showing remaining capacity clearly
-            segCol = toLinear(vec3<f32>(0.24, 0.21, 0.19));
+            let segF = normAng * f32(max(capCount, 1));
+            let segIdx = i32(floor(segF));
+            let segLocal = fract(segF);
+            let gapFrac = select(0.11, 0.15, capCount <= 2);
+            let edgeFade = smoothstep(gapFrac * 0.45, gapFrac * 0.72, segLocal) *
+                           smoothstep(1.0 - gapFrac * 0.45, 1.0 - gapFrac * 0.72, segLocal);
+            let segMask = edgeFade * radialFade;
+
+            let isFilled = segIdx < connected;
+            var segCol : vec3<f32>;
+            if (isFilled) {
+              segCol = select(cActive, cJade, isSatisfied);
+              if (isIsolated) {
+                segCol = mix(cGold, cCrimson, 0.5 + 0.5 * sin(elapsed * 8.0));
+              }
+              hitEmissive += segCol * segMask * select(0.16, 0.28, isSatisfied);
+            } else {
+              segCol = toLinear(vec3<f32>(0.24, 0.21, 0.19));
+            }
+            col = mix(col, segCol, segMask);
+            hitRough = mix(hitRough, select(0.45, 0.20, isFilled), segMask);
           }
-          col = mix(col, segCol, segMask);
-          hitRough = mix(hitRough, select(0.45, 0.20, isFilled), segMask);
         }
 
-        // --- CENTER COUNTDOWN NUMERAL (remaining) or CHECKMARK (0) ---
-        // q.x = right (+X), q.y = up (-Z)
+        // --- DIRECTIONAL NODE PORT GUARDS (When dirMask != 15, draw armored bumpers on closed sides!) ---
+        if (dirMask != 15 && radN >= 0.83) {
+          // Quadrant: N=[-45..45], E=[45..135], S=[135..225], W=[225..315]
+          let qIdx = i32(floor(fract(normAng + 0.125) * 4.0)); // 0=N, 1=E, 2=S, 3=W
+          let qBit = 1 << u32(qIdx);
+          let isOpen = (dirMask & qBit) != 0;
+          let rimBand = smoothstep(0.83, 0.87, radN);
+          if (!isOpen) {
+            // Solid dark armored bumper wall indicating closed direction
+            let bumperCol = toLinear(vec3<f32>(0.11, 0.11, 0.13));
+            col = mix(col, bumperCol, rimBand * 0.96);
+            hitRough = 0.28;
+            hitMetal = 0.45;
+          } else {
+            // Subtle bright gold/steel docking notch in the center of each open direction
+            let qLocal = abs(fract(fract(normAng + 0.125) * 4.0) - 0.5);
+            if (qLocal < 0.14) {
+              col = mix(col, cGold, rimBand * 0.9);
+              hitEmissive += cGold * rimBand * 0.26;
+            }
+          }
+        }
+
+        // --- CENTER GLYPH: Limitless (∞) or Countdown Numeral (1..8) or Checkmark (0) ---
         let q = vec2<f32>(localX / (r * 0.64), -localZ / (r * 0.64));
-        let dGlyph = sdDigit(q, remaining);
-        let strokeW : f32 = 0.088;
+        var dGlyph : f32;
+        if (isLimitless) {
+          dGlyph = sdInfinity(q);
+        } else {
+          dGlyph = sdDigit(q, remaining);
+        }
+        let strokeW : f32 = select(0.088, 0.078, isLimitless);
         let glyphMask = 1.0 - smoothstep(strokeW - 0.025, strokeW + 0.025, dGlyph);
         if (glyphMask > 0.01) {
-          var inkCol = toLinear(vec3<f32>(0.10, 0.09, 0.09)); // Deep crisp sumi-ink
-          if (isSatisfied) {
+          var inkCol = toLinear(vec3<f32>(0.10, 0.09, 0.09));
+          if (isLimitless) {
+            inkCol = select(toLinear(vec3<f32>(0.68, 0.48, 0.08)), cJade * 0.94, isSatisfied);
+            hitEmissive += inkCol * glyphMask * 0.22;
+          } else if (isSatisfied) {
             inkCol = cJade * 0.92;
             hitEmissive += cJade * glyphMask * 0.18;
           }
@@ -687,27 +881,27 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
             inkCol = cCrimson;
           }
           col = mix(col, inkCol, glyphMask);
-          hitRough = mix(hitRough, 0.32, glyphMask);
+          hitRough = mix(hitRough, 0.30, glyphMask);
         }
 
-        // Selection brass-gold rim glow
+        // Selection, PC Hover & Neighbor highlights
         if (isSelected && radN > 0.87) {
           let rimGlow = smoothstep(0.87, 0.95, radN);
           col = mix(col, cGold, rimGlow * 0.9);
           hitEmissive += cGold * rimGlow * 0.55;
+        } else if (isHovered && radN > 0.87) {
+          let rimGlow = smoothstep(0.87, 0.95, radN);
+          hitEmissive += cGold * rimGlow * 0.38;
         } else if (isNeighbor && radN > 0.88) {
-          // Subtle geometric orthogonal neighbor cue (zero spoiler)
           let cue = smoothstep(0.88, 0.96, radN);
           hitEmissive += cGold * cue * 0.25;
         }
 
-        // Error guardrail crimson rim flash
         if (isError) {
           let rimErr = smoothstep(0.55, 0.95, radN);
           hitEmissive += cCrimson * rimErr * clamp(timer * 1.8, 0.0, 1.0) * 0.75;
         }
 
-        // Victory shimmer
         if (phase == 1) {
           let wave = 0.5 + 0.5 * sin(elapsed * 4.5 - (cx + cz) * 1.4);
           hitEmissive += cJade * 0.08 * wave;
@@ -715,15 +909,12 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
 
         hitAlbedo = col;
       } else {
-        // Vertical glazed porcelain / dark lacquer station base wall
-        let sideN = normalize(vec3<f32>(localX, 0.15, localZ));
-        hitN = sideN;
+        hitN = normalize(vec3<f32>(localX, 0.15, localZ));
         let hFrac = (hp.y - y0) / max(y1 - y0, 1e-4);
-        // Dark lacquer foot ring at bottom, glazed ceramic body above
         var wallCol = mix(cFrame * 0.85, cPlate * 0.86, smoothstep(0.22, 0.38, hFrac));
-        if (isSelected) {
-          wallCol = mix(wallCol, cGold, 0.45);
-          hitEmissive += cGold * 0.25;
+        if (isSelected || isHovered) {
+          wallCol = mix(wallCol, cGold, 0.42);
+          hitEmissive += cGold * 0.22;
         } else if (isSatisfied) {
           wallCol = mix(wallCol, cJade, 0.22);
         }
@@ -731,101 +922,168 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
           hitEmissive += cCrimson * clamp(timer * 1.6, 0.0, 1.0) * 0.55;
         }
         hitAlbedo = wallCol;
-        hitRough = 0.22;
+        hitRough = 0.24;
         hitMetal = 0.08;
       }
     }
   }
 
   // -------------------------------------------------------------------------
-  // 5. 3D Gliding Miniature Sushi Pieces on Active Conveyor Belts!
+  // 5. 3D Animated Theme Travelers (Sushi / Koi Fish / Cars / Gift Packages)
   // -------------------------------------------------------------------------
-  let sushiActive = i32(scene.h7.z + 0.5);
-  if (sushiActive > 0) {
-    for (var i : i32 = 0; i < 32; i = i + 1) {
-      let s = scene.sushi[i];
-      let sc = s.info.y;
+  if (travCount > 0) {
+    for (var i : i32 = 0; i < travCount; i = i + 1) {
+      let tr = scene.travelers[i];
+      let sc = tr.info.y;
       if (sc <= 0.01) {
         continue;
       }
-      let pos = s.pos.xyz;
-      let yaw = s.pos.w;
-      let kind = i32(s.info.x + 0.5);
-      let glow = s.info.z;
+      let pos = tr.pos.xyz;
+      let yaw = tr.pos.w;
+      let variant = i32(tr.info.x + 0.5);
+      let glow = tr.info.z;
+      let tPhase = tr.info.w;
 
-      // Bounding box oriented along horizontal (yaw~0) or vertical (yaw~PI/2) belt
-      let alongH = select(0.048, 0.068, yaw < 0.7) * sc;
-      let acrossH = select(0.068, 0.048, yaw < 0.7) * sc;
-      let shH = 0.052 * sc;
+      let isHorizT = abs(cos(yaw)) > 0.5;
+      let dirSignT = select(select(-1.0, 1.0, sin(yaw) >= 0.0), select(-1.0, 1.0, cos(yaw) >= 0.0), isHorizT);
 
-      // Tiny miniature plate + sushi bounding AABB
-      let bmin = vec3<f32>(pos.x - alongH, pos.y - 0.022, pos.z - acrossH);
+      let alongH = select(0.048, 0.072, isHorizT) * sc;
+      let acrossH = select(0.072, 0.048, isHorizT) * sc;
+      let shH = select(0.052, 0.064, themeIdx >= 2) * sc;
+
+      let bmin = vec3<f32>(pos.x - alongH, pos.y - 0.020, pos.z - acrossH);
       let bmax = vec3<f32>(pos.x + alongH, pos.y + shH, pos.z + acrossH);
-      let tSushi = intersectAABB(ro, invRd, bmin, bmax);
-      if (tSushi.x > 0.0 && tSushi.x <= tSushi.y && tSushi.x < bestT) {
-        let hp = ro + rd * tSushi.x;
+      let tTrav = intersectAABB(ro, invRd, bmin, bmax);
+      if (tTrav.x > 0.0 && tTrav.x <= tTrav.y && tTrav.x < bestT) {
+        let hp = ro + rd * tTrav.x;
         let lp = (hp - pos) / max(sc, 0.1);
-        // Rotate into sushi local axes (lx along belt, lz across belt)
-        let lx = select(lp.z, lp.x, yaw < 0.7);
-        let lz = select(-lp.x, lp.z, yaw < 0.7);
+        // Local coordinates: lx = forward along heading, lz = sideways across track
+        let lx = select(lp.z, lp.x, isHorizT) * dirSignT;
+        let lz = select(-lp.x, lp.z, isHorizT) * dirSignT;
 
-        // Soft rounded silhouette mask so sushi looks organic, not boxy
-        let ellip = (lx / 0.066) * (lx / 0.066) + (lz / 0.046) * (lz / 0.046);
-        if (ellip <= 1.05) {
-          bestT = tSushi.x;
-          hitKind = 4;
-          hitN = normalize(boxNormal(hp, bmin, bmax) + vec3<f32>(lp.x * 4.5, 0.35, lp.z * 4.5));
-          hitMetal = 0.02;
+        if (themeIdx == 0) {
+          // --- THEME 0: SUSHI (Salmon, Tuna, Tamago, Maki) ---
+          let ellip = (lx / 0.068) * (lx / 0.068) + (lz / 0.046) * (lz / 0.046);
+          if (ellip <= 1.05) {
+            bestT = tTrav.x;
+            hitKind = 4;
+            hitN = normalize(boxNormal(hp, bmin, bmax) + vec3<f32>(lp.x * 4.5, 0.35, lp.z * 4.5));
+            hitMetal = 0.02;
+            let riceCol   = toLinear(vec3<f32>(0.98, 0.96, 0.91));
+            let noriCol   = toLinear(vec3<f32>(0.08, 0.13, 0.09));
+            let salmonCol = toLinear(vec3<f32>(0.97, 0.43, 0.24));
+            let tunaCol   = toLinear(vec3<f32>(0.78, 0.11, 0.16));
+            let tamagoCol = toLinear(vec3<f32>(0.98, 0.78, 0.20));
+            let avoCol    = toLinear(vec3<f32>(0.38, 0.76, 0.30));
 
-          let riceCol   = toLinear(vec3<f32>(0.98, 0.96, 0.91));
-          let noriCol   = toLinear(vec3<f32>(0.08, 0.13, 0.09));
-          let salmonCol = toLinear(vec3<f32>(0.97, 0.43, 0.24));
-          let tunaCol   = toLinear(vec3<f32>(0.78, 0.11, 0.16));
-          let tamagoCol = toLinear(vec3<f32>(0.98, 0.78, 0.20));
-          let avoCol    = toLinear(vec3<f32>(0.38, 0.76, 0.30));
-
-          if (hp.y < pos.y - 0.004) {
-            // Miniature dark ceramic coaster dish under sushi
-            hitAlbedo = toLinear(vec3<f32>(0.18, 0.20, 0.24));
-            hitRough = 0.20;
-          } else if (kind == 3) {
-            // Maki roll (dark nori ring, white rice, coral/avocado center)
-            let mr = length(vec2<f32>(lx, lz));
-            if (mr > 0.036) {
-              hitAlbedo = noriCol;
-              hitRough = 0.65;
-            } else if (mr > 0.018) {
-              hitAlbedo = riceCol;
-              hitRough = 0.52;
-            } else {
-              hitAlbedo = mix(salmonCol, avoCol, step(0.0, lx));
-              hitRough = 0.24;
-            }
-          } else if (hp.y < pos.y + 0.022 * sc) {
-            // Shari vinegared rice bed
-            hitAlbedo = riceCol;
-            hitRough = 0.55;
-            if (abs(lx) < 0.013 && kind != 1) {
-              hitAlbedo = noriCol;
-            }
-          } else {
-            // Glossy fish/tamago topping
-            if (kind == 0) {
-              // Salmon nigiri with diagonal pale fat marbling
+            if (hp.y < pos.y - 0.004) {
+              hitAlbedo = toLinear(vec3<f32>(0.18, 0.20, 0.24));
+              hitRough = 0.20;
+            } else if (variant == 3) {
+              let mr = length(vec2<f32>(lx, lz));
+              if (mr > 0.036) { hitAlbedo = noriCol; hitRough = 0.65; }
+              else if (mr > 0.018) { hitAlbedo = riceCol; hitRough = 0.52; }
+              else { hitAlbedo = mix(salmonCol, avoCol, step(0.0, lx)); hitRough = 0.24; }
+            } else if (hp.y < pos.y + 0.022 * sc) {
+              hitAlbedo = select(riceCol, noriCol, abs(lx) < 0.013 && variant != 1);
+              hitRough = 0.55;
+            } else if (variant == 0) {
               let stripe = smoothstep(0.65, 0.92, sin((lx * 2.0 + lz * 1.2) * 95.0));
               hitAlbedo = mix(salmonCol, toLinear(vec3<f32>(1.0, 0.84, 0.74)), stripe * 0.42);
               hitRough = 0.14;
-            } else if (kind == 1) {
-              // Deep glossy ruby tuna maguro
+            } else if (variant == 1) {
               hitAlbedo = tunaCol;
               hitRough = 0.12;
             } else {
-              // Golden tamago with crisp nori belt
               hitAlbedo = select(tamagoCol, noriCol, abs(lx) < 0.014);
               hitRough = select(0.28, 0.62, abs(lx) < 0.014);
             }
+            hitEmissive = hitAlbedo * glow * 0.30;
           }
-          hitEmissive = hitAlbedo * glow * 0.30;
+        } else if (themeIdx == 1) {
+          // --- THEME 1: SWIMMING 3D KOI & GOLDFISH WITH TAIL WIGGLE ---
+          let wiggle = sin(tPhase - lx * 28.0) * 0.012 * clamp((0.03 - lx) * 14.0, 0.0, 1.0);
+          let wlz = lz - wiggle;
+          // Tapered fish silhouette: fuller head at lx > 0, slim tail flare at lx < -0.04
+          let halfWidth = select(0.032 * clamp(1.0 - abs(lx - 0.012) * 14.0, 0.18, 1.0), 0.024, lx < -0.042);
+          if (abs(wlz) <= halfWidth && lx >= -0.068 && lx <= 0.068) {
+            bestT = tTrav.x;
+            hitKind = 4;
+            hitN = normalize(boxNormal(hp, bmin, bmax) + vec3<f32>(lp.x * 5.0, 0.45, lp.z * 5.0));
+            hitRough = 0.14;
+            hitMetal = 0.05;
+            let koiWhite  = toLinear(vec3<f32>(0.98, 0.96, 0.92));
+            let koiOrange = toLinear(vec3<f32>(0.98, 0.42, 0.14));
+            let koiGold   = toLinear(vec3<f32>(0.98, 0.78, 0.16));
+            let koiRed    = toLinear(vec3<f32>(0.90, 0.16, 0.16));
+            let spot = smoothstep(0.35, 0.55, valueNoise(vec2<f32>(lx * 24.0 + f32(variant) * 3.1, wlz * 24.0)));
+            if (variant == 0) { hitAlbedo = mix(koiWhite, koiOrange, spot); }
+            else if (variant == 1) { hitAlbedo = mix(koiOrange, koiRed, spot); }
+            else if (variant == 2) { hitAlbedo = koiGold; }
+            else { hitAlbedo = mix(koiWhite, koiRed, spot); }
+            hitEmissive = hitAlbedo * (0.08 + glow * 0.30);
+          }
+        } else if (themeIdx == 2) {
+          // --- THEME 2: MINIATURE 3D CARS & TAXIS WITH HEADLIGHTS & TAILLIGHTS ---
+          let bodyMask = abs(lx) <= 0.066 && abs(lz) <= 0.038;
+          if (bodyMask) {
+            bestT = tTrav.x;
+            hitKind = 4;
+            hitN = normalize(boxNormal(hp, bmin, bmax) + vec3<f32>(0.0, 0.15, 0.0));
+            hitMetal = 0.35;
+            hitRough = 0.18;
+            hitEmissive = vec3<f32>(0.0);
+
+            var paint = toLinear(vec3<f32>(0.92, 0.22, 0.22)); // Ruby coupe
+            if (variant == 1) { paint = toLinear(vec3<f32>(0.98, 0.78, 0.14)); } // Yellow cab
+            else if (variant == 2) { paint = toLinear(vec3<f32>(0.18, 0.56, 0.94)); } // Cobalt sedan
+            else if (variant == 3) { paint = toLinear(vec3<f32>(0.22, 0.80, 0.54)); } // Mint EV
+
+            let isCabin = abs(lx + 0.004) < 0.028 && abs(lz) < 0.028 && hp.y > pos.y + 0.028 * sc;
+            let isWindshield = abs(lx - 0.020) < 0.010 && abs(lz) < 0.026 && hp.y > pos.y + 0.020 * sc;
+            if (isWindshield) {
+              hitAlbedo = toLinear(vec3<f32>(0.16, 0.24, 0.34));
+              hitRough = 0.08;
+              hitMetal = 0.65;
+            } else if (isCabin) {
+              hitAlbedo = paint * 1.05;
+            } else {
+              hitAlbedo = paint;
+            }
+            // Glowing headlights (front lx > 0.052) & red brake lights (rear lx < -0.052)
+            if (lx > 0.054 && abs(lz) > 0.012 && abs(lz) < 0.030) {
+              hitEmissive = toLinear(vec3<f32>(1.0, 0.96, 0.78)) * 0.95;
+            } else if (lx < -0.054 && abs(lz) > 0.012 && abs(lz) < 0.030) {
+              hitEmissive = toLinear(vec3<f32>(1.0, 0.14, 0.14)) * 0.85;
+            }
+            hitEmissive += paint * glow * 0.25;
+          }
+        } else {
+          // --- THEME 3: 3D GIFT PACKAGES & KRAFT PARCELS WITH RIBBONS ---
+          let boxMask = abs(lx) <= 0.052 && abs(lz) <= 0.044;
+          if (boxMask) {
+            bestT = tTrav.x;
+            hitKind = 4;
+            hitN = boxNormal(hp, bmin, bmax);
+            hitMetal = 0.05;
+            hitRough = 0.42;
+            var wrapCol = toLinear(vec3<f32>(0.76, 0.58, 0.38)); // Kraft shipping box
+            var ribCol  = toLinear(vec3<f32>(0.92, 0.86, 0.70)); // Packing tape
+            if (variant == 0) {
+              wrapCol = toLinear(vec3<f32>(0.88, 0.22, 0.22)); // Festive vermilion gift
+              ribCol  = toLinear(vec3<f32>(0.98, 0.82, 0.26)); // Gold ribbon
+            } else if (variant == 1) {
+              wrapCol = toLinear(vec3<f32>(0.18, 0.64, 0.42)); // Pine gift box
+              ribCol  = toLinear(vec3<f32>(0.98, 0.95, 0.88)); // Cream ribbon
+            } else if (variant == 2) {
+              wrapCol = toLinear(vec3<f32>(0.22, 0.48, 0.82)); // Royal blue parcel
+              ribCol  = toLinear(vec3<f32>(0.96, 0.76, 0.28)); // Gold ribbon
+            }
+            let isRibbon = abs(lx) < 0.010 || abs(lz) < 0.010;
+            hitAlbedo = select(wrapCol, ribCol, isRibbon);
+            hitRough = select(0.45, 0.18, isRibbon);
+            hitEmissive = hitAlbedo * glow * 0.30;
+          }
         }
       }
     }
@@ -844,18 +1102,26 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
   let NdotV = max(dot(hitN, V), 0.001);
   let NdotH = max(dot(hitN, H), 0.0);
 
-  // Soft cast shadow on tabletop & frame
   var shadow : f32 = 1.0;
   if (hitKind == 0 || hitKind == 1) {
     shadow = computeTableShadow(hitPos, sunDir, halfW, halfH, boardOffZ);
   }
 
-  // Warm overhead Japanese lantern key light + cool skylight fill + warm table bounce
-  let keyCol  = vec3<f32>(1.28, 1.18, 1.04);
-  let fillCol = vec3<f32>(0.26, 0.30, 0.38);
-  let bounce  = cWood * 0.16;
+  // Theme-calibrated overhead mood lighting
+  var keyCol = vec3<f32>(1.28, 1.18, 1.04);
+  var fillCol = vec3<f32>(0.26, 0.30, 0.38);
+  if (themeIdx == 1) {
+    keyCol = vec3<f32>(1.18, 1.24, 1.28);
+    fillCol = vec3<f32>(0.24, 0.38, 0.46);
+  } else if (themeIdx == 2) {
+    keyCol = vec3<f32>(1.20, 1.20, 1.24);
+    fillCol = vec3<f32>(0.28, 0.30, 0.36);
+  } else if (themeIdx == 3) {
+    keyCol = vec3<f32>(1.24, 1.18, 1.10);
+    fillCol = vec3<f32>(0.28, 0.28, 0.32);
+  }
 
-  // Cook-Torrance inspired Blinn-Phong specular with Schlick Fresnel
+  let bounce = cDeck * 0.14;
   let f0 = mix(vec3<f32>(0.04), hitAlbedo, hitMetal);
   let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - NdotV, 5.0);
   let shininess = mix(110.0, 12.0, hitRough * hitRough);
@@ -868,13 +1134,10 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
 
   var color = direct + ambient + hitEmissive;
 
-  // Subtle warm atmospheric vignette framing the portrait board
-  let vig = 1.0 - dot(ndc * vec2<f32>(0.42, 0.30), ndc * vec2<f32>(0.42, 0.30));
-  color *= clamp(vig, 0.72, 1.05);
+  let vig = 1.0 - dot(ndc * vec2<f32>(0.36, 0.26), ndc * vec2<f32>(0.36, 0.26));
+  color *= clamp(vig, 0.74, 1.05);
 
-  // ACES filmic tone map + single gamma encode (linear -> sRGB)
   color = acesToneMap(color);
   color = sqrt(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
-
   return vec4<f32>(color, 1.0);
 }

@@ -3,15 +3,46 @@ import { unprojectScreenToPlane } from './camera';
 import { SushiSoundscape, type AudioDiagnostics } from './audio/soundscape';
 import { initPwaShell } from './pwa';
 import { WebGPURaytracer, type RendererDiagnostics } from './renderer/webgpu';
-import { WasmSimulation, type AudioEventCounters, type LevelsCatalog, type SimSnapshot } from './wasmBridge';
+import {
+  getTodayDailyInfo,
+  loadProgress,
+  markCampaignComplete,
+  markDailyComplete,
+  nextUncompletedCampaignId,
+  saveProgress,
+  type ChillProgress,
+  type DailyDateInfo,
+} from './storage';
+import { SheetManager } from './ui/sheets';
+import {
+  CAMPAIGN_LEVELS,
+  formatMechanicBadges,
+  THEMES,
+  WasmSimulation,
+  type AudioEventCounters,
+  type SimSnapshot,
+} from './wasmBridge';
 
-// Exact byte-size ABI parity with sim/engine.go (SceneFloats = 1600) and raytrace.wgsl (SceneData)
-export const SCENE_BUFFER_BYTES = 1600 * 4;
+// Exact byte-size ABI parity with sim/engine.go (SceneFloats = 1920) and raytrace.wgsl (SceneData)
+export const SCENE_BUFFER_BYTES = 1920 * 4;
+
+type ScreenMode = 'menu' | 'playing';
 
 interface GameTestBridge {
   ready: () => Promise<void>;
-  getState: () => SimSnapshot & { audio: AudioDiagnostics; renderer: RendererDiagnostics };
+  getState: () => SimSnapshot & {
+    screen: ScreenMode;
+    progress: ChillProgress;
+    audio: AudioDiagnostics;
+    renderer: RendererDiagnostics;
+  };
   stepTicks: (ticks: number) => Promise<void>;
+  openMenu: () => void;
+  loadCampaign: (idx: number) => void;
+  loadDaily: (dateKey?: number) => void;
+  loadRandom: (seed: number, diffTier: number, themeIdx: number) => void;
+  loadCustom: (opts: { seed: number; cols: number; rows: number; theme: number; mechMask: number }) => void;
+  setTheme: (idx: number) => void;
   cycleEdge: (nodeA: number, nodeB: number) => boolean;
   tapNode: (nodeIdx: number) => boolean;
   undo: () => boolean;
@@ -24,54 +55,57 @@ declare global {
   }
 }
 
-function formatDuration(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const m = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${m}:${rem.toString().padStart(2, '0')}`;
-}
-
-async function loadLevelsCatalog(): Promise<LevelsCatalog | null> {
-  try {
-    const res = await fetch('./levels.json', { cache: 'no-cache' });
-    if (!res.ok) return null;
-    return (await res.json()) as LevelsCatalog;
-  } catch {
-    return null;
-  }
-}
-
 async function bootstrap(): Promise<void> {
   initPwaShell();
 
+  const appEl = document.getElementById('app');
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   const fallbackEl = document.getElementById('webgpu-fallback');
-  const progressText = document.getElementById('hud-progress');
-  const movesText = document.getElementById('hud-moves');
-  const alertToast = document.getElementById('hud-alert');
+
+  // Start Menu elements
+  const startMenuEl = document.getElementById('overlay-start-menu');
+  const menuProgressPill = document.getElementById('menu-progress-pill');
+  const menuContinueBadge = document.getElementById('menu-continue-badge');
+  const menuContinueTitle = document.getElementById('menu-continue-title');
+  const menuContinueSub = document.getElementById('menu-continue-sub');
+  const menuDailySub = document.getElementById('menu-daily-sub');
+  const menuDailyArchiveSub = document.getElementById('menu-daily-archive-sub');
+
+  // Chill Gameplay HUD elements (zero points, zero timers, zero move counters!)
+  const hudTopEl = document.getElementById('hud-top');
+  const hudBottomEl = document.getElementById('hud-bottom');
+  const hudLevelTitle = document.getElementById('hud-level-title');
+  const hudLevelSub = document.getElementById('hud-level-sub');
+  const hudProgress = document.getElementById('hud-progress');
+  const hudAlert = document.getElementById('hud-alert');
+  const btnMenuBack = document.getElementById('btn-menu-back');
+  const btnHudSettings = document.getElementById('btn-hud-settings');
   const btnUndo = document.getElementById('btn-undo') as HTMLButtonElement | null;
   const btnReset = document.getElementById('btn-reset') as HTMLButtonElement | null;
   const btnMute = document.getElementById('btn-mute') as HTMLButtonElement | null;
+
+  // Chill Victory Sheet elements
   const victorySheet = document.getElementById('victory-sheet');
-  const victoryMoves = document.getElementById('victory-moves');
-  const victoryUndos = document.getElementById('victory-undos');
-  const victoryTime = document.getElementById('victory-time');
-  const btnPlayAgain = document.getElementById('btn-play-again') as HTMLButtonElement | null;
+  const victoryTitle = document.getElementById('victory-title');
+  const victorySub = document.getElementById('victory-sub');
+  const btnVictoryNext = document.getElementById('btn-victory-next') as HTMLButtonElement | null;
+  const btnVictoryReplay = document.getElementById('btn-victory-replay') as HTMLButtonElement | null;
+  const btnVictoryMenu = document.getElementById('btn-victory-menu') as HTMLButtonElement | null;
 
   if (!canvas) {
     throw new Error('Missing #game-canvas element');
   }
 
+  let progress: ChillProgress = loadProgress();
+  const sound = new SushiSoundscape();
+  sound.setMuted(progress.muted);
+  sound.setHapticsEnabled(progress.haptics);
+
   let sim: WasmSimulation;
   let renderer: WebGPURaytracer;
-  const sound = new SushiSoundscape();
 
   try {
-    const [loadedSim, catalog] = await Promise.all([WasmSimulation.load('./game.wasm'), loadLevelsCatalog()]);
-    sim = loadedSim;
-    if (catalog && catalog.levels.length > 0) {
-      sim.loadLevelFromJson(catalog.levels[0]);
-    }
+    sim = await WasmSimulation.load('./game.wasm');
     renderer = await WebGPURaytracer.create(canvas, Math.max(SCENE_BUFFER_BYTES, sim.sceneByteLength));
   } catch (err) {
     if (fallbackEl) {
@@ -89,17 +123,78 @@ async function bootstrap(): Promise<void> {
     return Math.max(0.1, (rect.width || window.innerWidth) / Math.max(1, rect.height || window.innerHeight));
   };
 
+  let screen: ScreenMode = 'menu';
+  let activeDailyIso: string | null = null;
   let lastEvents: AudioEventCounters = sim.getSnapshot(getAspect()).events;
   let rafId = 0;
+  let softTimer = 0;
   let frameInFlight = false;
   let needsRender = true;
   let lastTs = performance.now();
   let lastVictoryShown = false;
+  let pendingFlush: Promise<void> | null = null;
+
+  const updateMuteIcon = (): void => {
+    if (!btnMute) return;
+    btnMute.setAttribute('aria-pressed', String(progress.muted));
+    btnMute.textContent = progress.muted ? '🔇' : '🔊';
+  };
+  updateMuteIcon();
+
+  const refreshStartMenuCopy = (): void => {
+    const doneCount = progress.completedCampaignIds.length;
+    if (menuProgressPill) {
+      menuProgressPill.textContent = `4 WORLDS · ${doneCount} / ${CAMPAIGN_LEVELS.length} COMPLETED`;
+    }
+    const nextId = nextUncompletedCampaignId(progress, CAMPAIGN_LEVELS.length);
+    const nextLv = CAMPAIGN_LEVELS[nextId] ?? CAMPAIGN_LEVELS[0];
+    const worldTheme = THEMES[nextLv.world] ?? THEMES[0];
+    const badges = formatMechanicBadges(nextLv.mechMask);
+    if (menuContinueBadge) {
+      menuContinueBadge.textContent = `${worldTheme.worldName.toUpperCase()} · LEVEL ${nextLv.id + 1} OF ${CAMPAIGN_LEVELS.length}`;
+    }
+    if (menuContinueTitle) {
+      menuContinueTitle.textContent = `Play ${nextLv.name}`;
+    }
+    if (menuContinueSub) {
+      const parts = [`${nextLv.cols}×${nextLv.rows}`, worldTheme.name];
+      if (badges.length > 0) parts.push(badges.join(' '));
+      menuContinueSub.textContent = parts.join(' · ');
+    }
+
+    const today = getTodayDailyInfo();
+    const todayDone = progress.completedDailyKeys.includes(today.iso);
+    if (menuDailySub) {
+      menuDailySub.textContent = todayDone ? `${today.label} · ✓ Done` : `${today.label} · Fresh map`;
+    }
+    if (menuDailyArchiveSub) {
+      menuDailyArchiveSub.textContent = `${progress.completedDailyKeys.length} completed`;
+    }
+  };
+
+  const setScreen = (next: ScreenMode): void => {
+    screen = next;
+    appEl?.setAttribute('data-screen', next);
+    if (startMenuEl) startMenuEl.hidden = next !== 'menu';
+    if (hudTopEl) hudTopEl.hidden = next !== 'playing';
+    if (hudBottomEl) hudBottomEl.hidden = next !== 'playing';
+    if (next === 'menu') {
+      if (victorySheet) victorySheet.hidden = true;
+      lastVictoryShown = false;
+      refreshStartMenuCopy();
+    }
+    wakeLoop();
+  };
 
   const syncAudioAndHud = (snap: SimSnapshot): void => {
-    // Trigger procedural audio on counter deltas
     if (snap.events.completeEvents > lastEvents.completeEvents) {
       sound.playComplete();
+      if (snap.mode === 'campaign') {
+        progress = markCampaignComplete(progress, snap.levelId);
+      } else if (snap.mode === 'daily' && activeDailyIso) {
+        progress = markDailyComplete(progress, activeDailyIso);
+      }
+      refreshStartMenuCopy();
     } else {
       if (snap.events.doubleEvents > lastEvents.doubleEvents) sound.playDouble();
       else if (snap.events.placeEvents > lastEvents.placeEvents) sound.playPlace();
@@ -111,38 +206,49 @@ async function bootstrap(): Promise<void> {
     }
     lastEvents = { ...snap.events };
 
-    // Ultra-minimal HUD update
-    if (progressText) {
-      progressText.textContent = `${snap.satisfiedCount} / ${snap.totalNodes}`;
+    if (hudLevelTitle) {
+      hudLevelTitle.textContent = snap.levelName;
     }
-    if (movesText) {
-      movesText.textContent = `${snap.moves}`;
+    if (hudLevelSub) {
+      const th = THEMES[snap.themeIndex] ?? THEMES[0];
+      const badges = formatMechanicBadges(snap.mechMask);
+      hudLevelSub.textContent = `${th.name} · ${snap.gridCols}×${snap.gridRows}${badges.length ? ' · ' + badges.join(' ') : ''}`;
+    }
+    if (hudProgress) {
+      hudProgress.textContent = `${snap.satisfiedCount} / ${snap.totalNodes}`;
     }
     if (btnUndo) {
       btnUndo.disabled = snap.undoDepth <= 0;
     }
 
-    if (alertToast) {
+    if (hudAlert) {
       if (snap.alertKind === 'crossing') {
-        alertToast.textContent = 'Belts cannot cross';
-        alertToast.classList.add('is-visible');
+        hudAlert.textContent = 'Tracks cannot cross without an overpass';
+        hudAlert.classList.add('is-visible');
       } else if (snap.alertKind === 'capacity') {
-        alertToast.textContent = 'Station is full';
-        alertToast.classList.add('is-visible');
+        hudAlert.textContent = 'Station is full';
+        hudAlert.classList.add('is-visible');
+      } else if (snap.alertKind === 'port_closed') {
+        hudAlert.textContent = 'Port closed on that side';
+        hudAlert.classList.add('is-visible');
       } else if (snap.alertKind === 'disconnected') {
-        alertToast.textContent = 'Connect all stations into 1 conveyor';
-        alertToast.classList.add('is-visible');
+        hudAlert.textContent = 'Link all stations into 1 unified network';
+        hudAlert.classList.add('is-visible');
       } else {
-        alertToast.classList.remove('is-visible');
+        hudAlert.classList.remove('is-visible');
       }
     }
 
-    if (victorySheet) {
+    if (victorySheet && screen === 'playing') {
       const showVictory = snap.phase === 'complete';
       if (showVictory && !lastVictoryShown) {
-        if (victoryMoves) victoryMoves.textContent = String(snap.moves);
-        if (victoryUndos) victoryUndos.textContent = String(snap.undos);
-        if (victoryTime) victoryTime.textContent = formatDuration(snap.elapsedSec);
+        const th = THEMES[snap.themeIndex] ?? THEMES[0];
+        if (victoryTitle) victoryTitle.textContent = th.victoryTitle;
+        if (victorySub) victorySub.textContent = th.victorySub;
+        if (btnVictoryNext) {
+          const hasNextCampaign = snap.mode === 'campaign' && snap.levelId + 1 < CAMPAIGN_LEVELS.length;
+          btnVictoryNext.hidden = !hasNextCampaign;
+        }
         victorySheet.hidden = false;
       } else if (!showVictory && lastVictoryShown) {
         victorySheet.hidden = true;
@@ -150,9 +256,6 @@ async function bootstrap(): Promise<void> {
       lastVictoryShown = showVictory;
     }
   };
-
-  let pendingFlush: Promise<void> | null = null;
-  let softTimer = 0;
 
   const cancelScheduled = (): void => {
     if (rafId) {
@@ -239,22 +342,194 @@ async function bootstrap(): Promise<void> {
   renderer.setOnDeviceRecovered(() => wakeLoop());
 
   // ---------------------------------------------------------------------------
-  // Hybrid Mobile Pointer/Touch Controls (Drag/Swipe + Tap-to-Tap + Tap-Belt)
+  // Mode Launchers
+  // ---------------------------------------------------------------------------
+  const startCampaignLevel = (levelId: number): void => {
+    activeDailyIso = null;
+    sim.loadCampaign(levelId, progress.themeOverride);
+    lastVictoryShown = false;
+    if (victorySheet) victorySheet.hidden = true;
+    setScreen('playing');
+    syncHudImmediate();
+    wakeLoop();
+  };
+
+  const startDaily = (info: DailyDateInfo): void => {
+    activeDailyIso = info.iso;
+    sim.loadDaily(info.dateKey, info.label, progress.themeOverride);
+    lastVictoryShown = false;
+    if (victorySheet) victorySheet.hidden = true;
+    setScreen('playing');
+    syncHudImmediate();
+    wakeLoop();
+  };
+
+  const startRandom = (seed: number, diffTier: number, themeIdx: number): void => {
+    activeDailyIso = null;
+    sim.loadRandom(seed, diffTier, themeIdx);
+    if (themeIdx < 0 && progress.themeOverride !== null) {
+      sim.setTheme(progress.themeOverride);
+    }
+    lastVictoryShown = false;
+    if (victorySheet) victorySheet.hidden = true;
+    setScreen('playing');
+    syncHudImmediate();
+    wakeLoop();
+  };
+
+  const startCustom = (opts: { seed: number; cols: number; rows: number; theme: number; mechMask: number }): void => {
+    activeDailyIso = null;
+    sim.loadCustom(opts);
+    lastVictoryShown = false;
+    if (victorySheet) victorySheet.hidden = true;
+    setScreen('playing');
+    syncHudImmediate();
+    wakeLoop();
+  };
+
+  // Modal Sheets Manager
+  const sheets = new SheetManager({
+    getProgress: () => progress,
+    onPlayCampaign: (id) => startCampaignLevel(id),
+    onPlayDaily: (info) => startDaily(info),
+    onPlayRandom: (seed, diff, theme) => startRandom(seed, diff, theme),
+    onPlayCustom: (opts) => startCustom(opts),
+    onSetThemeOverride: (themeIdx) => {
+      progress = { ...progress, themeOverride: themeIdx };
+      saveProgress(progress);
+      if (themeIdx !== null) {
+        sim.setTheme(themeIdx);
+      } else {
+        const snap = sim.getSnapshot(getAspect());
+        sim.setTheme(snap.worldIndex);
+      }
+      syncHudImmediate();
+      wakeLoop();
+    },
+    onToggleAudio: () => {
+      progress = { ...progress, muted: !progress.muted };
+      saveProgress(progress);
+      sound.setMuted(progress.muted);
+      updateMuteIcon();
+    },
+    onToggleHaptics: () => {
+      progress = { ...progress, haptics: !progress.haptics };
+      saveProgress(progress);
+      sound.setHapticsEnabled(progress.haptics);
+    },
+  });
+
+  // Start Menu buttons
+  document.getElementById('btn-mode-continue')?.addEventListener('click', () => {
+    sound.unlock();
+    startCampaignLevel(nextUncompletedCampaignId(progress, CAMPAIGN_LEVELS.length));
+  });
+  document.getElementById('btn-mode-daily')?.addEventListener('click', () => {
+    sound.unlock();
+    startDaily(getTodayDailyInfo());
+  });
+  document.getElementById('btn-mode-daily-archive')?.addEventListener('click', () => {
+    sound.unlock();
+    sheets.open('daily');
+  });
+  document.getElementById('btn-mode-random')?.addEventListener('click', () => {
+    sound.unlock();
+    sheets.open('random');
+  });
+  document.getElementById('btn-mode-custom')?.addEventListener('click', () => {
+    sound.unlock();
+    sheets.open('custom');
+  });
+  document.getElementById('btn-mode-campaign')?.addEventListener('click', () => {
+    sound.unlock();
+    sheets.open('campaign');
+  });
+  document.getElementById('btn-menu-settings')?.addEventListener('click', () => {
+    sound.unlock();
+    sheets.open('settings');
+  });
+
+  // Gameplay HUD & Victory buttons
+  btnMenuBack?.addEventListener('click', () => {
+    sheets.closeAll();
+    setScreen('menu');
+  });
+  btnHudSettings?.addEventListener('click', () => {
+    sound.unlock();
+    sheets.open('settings');
+  });
+  btnUndo?.addEventListener('click', () => {
+    sound.unlock();
+    sim.undo();
+    syncHudImmediate();
+    wakeLoop();
+  });
+  btnReset?.addEventListener('click', () => {
+    sound.unlock();
+    sim.reset();
+    syncHudImmediate();
+    wakeLoop();
+  });
+  btnMute?.addEventListener('click', () => {
+    progress = { ...progress, muted: !progress.muted };
+    saveProgress(progress);
+    sound.setMuted(progress.muted);
+    updateMuteIcon();
+  });
+
+  btnVictoryNext?.addEventListener('click', () => {
+    sound.unlock();
+    const snap = sim.getSnapshot(getAspect());
+    if (snap.mode === 'campaign' && snap.levelId + 1 < CAMPAIGN_LEVELS.length) {
+      startCampaignLevel(snap.levelId + 1);
+    }
+  });
+  btnVictoryReplay?.addEventListener('click', () => {
+    sound.unlock();
+    sim.reset();
+    lastVictoryShown = false;
+    if (victorySheet) victorySheet.hidden = true;
+    syncHudImmediate();
+    wakeLoop();
+  });
+  btnVictoryMenu?.addEventListener('click', () => {
+    setScreen('menu');
+  });
+
+  // ---------------------------------------------------------------------------
+  // Hybrid Touch + First-Class PC Mouse & Keyboard Controls
   // ---------------------------------------------------------------------------
   let activePointerId: number | null = null;
   let draggingNode = false;
 
-  const eventToWorld = (ev: PointerEvent): { wx: number; wz: number } | null => {
+  const eventToWorld = (ev: PointerEvent | MouseEvent): { wx: number; wz: number } | null => {
     const rect = canvas.getBoundingClientRect();
     const u = (ev.clientX - rect.left) / Math.max(1, rect.width);
     const v = (ev.clientY - rect.top) / Math.max(1, rect.height);
     return unprojectScreenToPlane(u, v, getAspect(), 0.04);
   };
 
+  canvas.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+  });
+
   canvas.addEventListener('pointerdown', (ev) => {
-    if (activePointerId !== null) return;
+    if (screen !== 'playing' || sheets.isOpen()) return;
     ev.preventDefault();
     sound.unlock();
+
+    // PC Right-Click: instant belt decrement / removal
+    if (ev.button === 2) {
+      const w = eventToWorld(ev);
+      if (w) {
+        sim.rightClickWorld(w.wx, w.wz);
+        syncHudImmediate();
+        wakeLoop();
+      }
+      return;
+    }
+
+    if (activePointerId !== null) return;
     activePointerId = ev.pointerId;
     canvas.setPointerCapture?.(ev.pointerId);
 
@@ -267,12 +542,23 @@ async function bootstrap(): Promise<void> {
   });
 
   canvas.addEventListener('pointermove', (ev) => {
-    if (ev.pointerId !== activePointerId || !draggingNode) return;
-    ev.preventDefault();
+    if (screen !== 'playing' || sheets.isOpen()) return;
     const w = eventToWorld(ev);
     if (!w) return;
-    sim.updateDrag(w.wx, w.wz);
-    wakeLoop();
+
+    if (ev.pointerId === activePointerId && draggingNode) {
+      ev.preventDefault();
+      sim.updateDrag(w.wx, w.wz);
+      wakeLoop();
+      return;
+    }
+
+    // PC Mouse live hover highlight & pointer cursor
+    if (ev.pointerType === 'mouse' && activePointerId === null) {
+      const hit = sim.hoverWorld(w.wx, w.wz);
+      canvas.style.cursor = hit ? 'pointer' : 'default';
+      wakeLoop();
+    }
   });
 
   const finishPointer = (ev: PointerEvent): void => {
@@ -287,7 +573,8 @@ async function bootstrap(): Promise<void> {
       if (wasDrag) {
         sim.endDrag(w.wx, w.wz);
       } else {
-        sim.tapWorld(w.wx, w.wz);
+        // Allow direct click on empty orthogonal corridors (feels great on PC & mobile!)
+        sim.tapWorld(w.wx, w.wz, true);
       }
       syncHudImmediate();
       wakeLoop();
@@ -297,33 +584,40 @@ async function bootstrap(): Promise<void> {
   canvas.addEventListener('pointerup', finishPointer);
   canvas.addEventListener('pointercancel', finishPointer);
 
-  // Minimal HUD actions
-  btnUndo?.addEventListener('click', () => {
-    sound.unlock();
-    sim.undo();
-    syncHudImmediate();
-    wakeLoop();
-  });
+  // PC Keyboard Shortcuts: Z / Ctrl+Z / Cmd+Z = Undo, R = Reset, Esc = Close sheet / Menu, M = Mute
+  window.addEventListener('keydown', (ev) => {
+    const tag = (ev.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-  btnReset?.addEventListener('click', () => {
-    sound.unlock();
-    sim.reset();
-    syncHudImmediate();
-    wakeLoop();
-  });
+    const key = ev.key.toLowerCase();
+    if (key === 'escape') {
+      if (sheets.isOpen()) {
+        sheets.closeAll();
+      } else if (screen === 'playing') {
+        setScreen('menu');
+      }
+      return;
+    }
+    if (screen !== 'playing' || sheets.isOpen()) return;
 
-  btnPlayAgain?.addEventListener('click', () => {
-    sound.unlock();
-    sim.reset();
-    syncHudImmediate();
-    wakeLoop();
-  });
-
-  btnMute?.addEventListener('click', () => {
-    const next = !sound.isMuted();
-    sound.setMuted(next);
-    btnMute.setAttribute('aria-pressed', String(next));
-    btnMute.textContent = next ? '🔇' : '🔊';
+    if (key === 'z' && (!ev.shiftKey)) {
+      ev.preventDefault();
+      sound.unlock();
+      sim.undo();
+      syncHudImmediate();
+      wakeLoop();
+    } else if (key === 'r' && !ev.ctrlKey && !ev.metaKey) {
+      ev.preventDefault();
+      sound.unlock();
+      sim.reset();
+      syncHudImmediate();
+      wakeLoop();
+    } else if (key === 'm') {
+      progress = { ...progress, muted: !progress.muted };
+      saveProgress(progress);
+      sound.setMuted(progress.muted);
+      updateMuteIcon();
+    }
   });
 
   window.addEventListener('resize', () => {
@@ -340,12 +634,14 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // Initial synchronous frame
+  // Load initial lively showcase board behind the Start Menu (next campaign level!)
+  sim.loadCampaign(nextUncompletedCampaignId(progress, CAMPAIGN_LEVELS.length), progress.themeOverride);
+  setScreen('menu');
   sim.step(1 / 60);
   await renderOnce();
   wakeLoop();
 
-  // Autonomous E2E Playtest Bridge (Spec 02)
+  // Autonomous E2E Playtest Bridge (Spec 02 v2.0)
   window.__GAME_TEST__ = {
     ready: async () => {
       if (pendingFlush) await pendingFlush;
@@ -353,19 +649,49 @@ async function bootstrap(): Promise<void> {
     },
     getState: () => ({
       ...sim.getSnapshot(getAspect()),
+      screen,
+      progress,
       audio: sound.getDiagnostics(),
       renderer: renderer.getDiagnostics(),
     }),
     stepTicks: async (ticks: number) => {
       cancelScheduled();
-      if (pendingFlush) {
-        await pendingFlush;
-      }
+      if (pendingFlush) await pendingFlush;
       const count = Math.max(1, Math.floor(ticks));
       for (let i = 0; i < count; i++) {
         sim.step(1 / 60);
       }
       await renderOnce();
+    },
+    openMenu: () => {
+      sheets.closeAll();
+      setScreen('menu');
+    },
+    loadCampaign: (idx: number) => {
+      sheets.closeAll();
+      startCampaignLevel(idx);
+    },
+    loadDaily: (dateKey?: number) => {
+      sheets.closeAll();
+      const today = getTodayDailyInfo();
+      if (dateKey) {
+        startDaily({ dateKey, iso: String(dateKey), label: String(dateKey) });
+      } else {
+        startDaily(today);
+      }
+    },
+    loadRandom: (seed: number, diffTier: number, themeIdx: number) => {
+      sheets.closeAll();
+      startRandom(seed, diffTier, themeIdx);
+    },
+    loadCustom: (opts) => {
+      sheets.closeAll();
+      startCustom(opts);
+    },
+    setTheme: (idx: number) => {
+      sim.setTheme(idx);
+      syncHudImmediate();
+      wakeLoop();
     },
     cycleEdge: (nodeA: number, nodeB: number) => {
       const ok = sim.cycleEdge(nodeA, nodeB);
