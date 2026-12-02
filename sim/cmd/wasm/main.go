@@ -29,6 +29,11 @@ func simLoadCampaign(idx uint32) {
 	engine.LoadCampaignLevel(int(idx))
 }
 
+//go:wasmexport sim_load_classic
+func simLoadClassic() {
+	engine.LoadClassicReference()
+}
+
 //go:wasmexport sim_load_daily
 func simLoadDaily(dateKey uint32) {
 	engine.LoadDaily(dateKey)

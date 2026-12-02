@@ -45,12 +45,161 @@ type genResult struct {
 	solCnt   int
 }
 
+type genProfile struct {
+	targetNodes int
+	maxNodeDeg  int
+	doublePct   int
+	maxLoops    int
+	rbQuota     int
+	dirQuota    int
+	limQuota    int
+	passQuota   int
+}
+
+func profileFor(cols, rows, difficulty int) genProfile {
+	area := cols * rows
+	if difficulty < 0 {
+		difficulty = 0
+	}
+	if difficulty > 5 {
+		difficulty = 5
+	}
+
+	switch difficulty {
+	case 0: // L1: Ultra-chill plain warmup (4x4, 4-5 stations, pure tree, very few connectors)
+		nodes := area * 28 / 100
+		if nodes < 4 {
+			nodes = 4
+		}
+		if nodes > 5 {
+			nodes = 5
+		}
+		return genProfile{
+			targetNodes: nodes,
+			maxNodeDeg:  3,
+			doublePct:   10,
+			maxLoops:    0,
+			rbQuota:     1,
+			dirQuota:    1,
+			limQuota:    1,
+			passQuota:   1,
+		}
+	case 1: // L2: Gentle signature mechanic intro (5x5, 6-7 stations, 0-1 loop, low connectors)
+		nodes := area * 26 / 100
+		if nodes < 6 {
+			nodes = 6
+		}
+		if nodes > 7 {
+			nodes = 7
+		}
+		return genProfile{
+			targetNodes: nodes,
+			maxNodeDeg:  4,
+			doublePct:   16,
+			maxLoops:    1,
+			rbQuota:     1,
+			dirQuota:    1,
+			limQuota:    1,
+			passQuota:   1,
+		}
+	case 2: // L3-L4: Easy-Medium solo mastery (5x5-6x6, 8-11 stations)
+		nodes := area*28/100 + 1
+		if nodes < 8 {
+			nodes = 8
+		}
+		if nodes > 12 {
+			nodes = 12
+		}
+		maxDeg := 4
+		loops := 1
+		dbl := 22
+		if cols >= 6 || rows >= 6 {
+			maxDeg = 5
+			loops = 2
+			dbl = 28
+		}
+		return genProfile{
+			targetNodes: nodes,
+			maxNodeDeg:  maxDeg,
+			doublePct:   dbl,
+			maxLoops:    loops,
+			rbQuota:     2,
+			dirQuota:    2,
+			limQuota:    1,
+			passQuota:   1,
+		}
+	case 3: // L5-L6: Track Peak & Cross-Mix I (7x7, 13-16 stations)
+		nodes := area * 29 / 100
+		if nodes < 12 {
+			nodes = 12
+		}
+		if nodes > 16 {
+			nodes = 16
+		}
+		return genProfile{
+			targetNodes: nodes,
+			maxNodeDeg:  6,
+			doublePct:   35,
+			maxLoops:    3,
+			rbQuota:     2,
+			dirQuota:    3,
+			limQuota:    2,
+			passQuota:   2,
+		}
+	case 4: // L7-L8: Cross-Mix II & Triple Mix I (8x8, 17-20 stations)
+		nodes := area * 30 / 100
+		if nodes < 16 {
+			nodes = 16
+		}
+		if nodes > 21 {
+			nodes = 21
+		}
+		return genProfile{
+			targetNodes: nodes,
+			maxNodeDeg:  7,
+			doublePct:   39,
+			maxLoops:    5,
+			rbQuota:     3,
+			dirQuota:    4,
+			limQuota:    2,
+			passQuota:   2,
+		}
+	default: // L9-L10: Pre-Finale (9x9) & Max Difficulty Finale (10x10, all 4 mechanics!)
+		nodes := area * 29 / 100
+		if cols >= 10 || rows >= 10 {
+			nodes = 28
+		}
+		if nodes < 20 {
+			nodes = 20
+		}
+		if nodes > 32 {
+			nodes = 32
+		}
+		loops := 6
+		dbl := 42
+		if cols >= 10 || rows >= 10 {
+			loops = 7
+			dbl = 46
+		}
+		return genProfile{
+			targetNodes: nodes,
+			maxNodeDeg:  8,
+			doublePct:   dbl,
+			maxLoops:    loops,
+			rbQuota:     4,
+			dirQuota:    5,
+			limQuota:    3,
+			passQuota:   3,
+		}
+	}
+}
+
 // generatePuzzle constructs a 100% guaranteed-connected, zero-illegal-crossing Hashiwokakero
-// puzzle on cols x rows (5..10) with optional Limitless, Roadblock, Directional, and Passthrough mechanics.
-func generatePuzzle(cols, rows int, seed uint32, mechMask uint32, density int) genResult {
+// puzzle on cols x rows (4..10) with optional Limitless, Roadblock, Directional, and Passthrough mechanics.
+func generatePuzzle(cols, rows int, seed uint32, mechMask uint32, difficulty int) genResult {
 	var best genResult
-	for attempt := uint32(0); attempt < 24; attempt++ {
-		cand := generatePuzzleOnce(cols, rows, seed+attempt*7919, mechMask, density)
+	for attempt := uint32(0); attempt < 64; attempt++ {
+		cand := generatePuzzleOnce(cols, rows, seed+attempt*7919, mechMask, difficulty)
 		best = cand
 		if hasRequestedMechanics(&cand, mechMask) {
 			return cand
@@ -111,49 +260,25 @@ func hasRequestedMechanics(res *genResult, mechMask uint32) bool {
 	return true
 }
 
-func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density int) genResult {
-	if cols < 5 {
-		cols = 5
+func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, difficulty int) genResult {
+	if cols < 4 {
+		cols = 4
 	}
 	if cols > 10 {
 		cols = 10
 	}
-	if rows < 5 {
-		rows = 5
+	if rows < 4 {
+		rows = 4
 	}
 	if rows > 10 {
 		rows = 10
 	}
 
-	r := newRng(seed ^ uint32(cols*73856093) ^ uint32(rows*19349663) ^ (mechMask * 83492791))
-
-	// Target station count scaled smoothly by board area & density
-	area := cols * rows
-	targetNodes := area / 4
-	switch density {
-	case 0:
-		targetNodes = area*26/100 + 2
-	case 1:
-		targetNodes = area*28/100 + 2
-	case 2:
-		targetNodes = area*30/100 + 1
-	default:
-		targetNodes = area*32/100 + 1
-	}
-	if targetNodes < 6 {
-		targetNodes = 6
-	}
-	if targetNodes > 34 {
-		targetNodes = 34
-	}
+	r := newRng(seed ^ (uint32(cols) * 73856093) ^ (uint32(rows) * 19349663) ^ (mechMask * 83492791) ^ (uint32(difficulty) * 2654435761))
+	prof := profileFor(cols, rows, difficulty)
 
 	var res genResult
 
-	// Cell occupancy maps during construction:
-	// nodeGrid[r][c] = node index or -1
-	// hTrack[r][c] = true if horizontal solution edge passes through (c, r)
-	// vTrack[r][c] = true if vertical solution edge passes through (c, r)
-	// propGrid[r][c] = PropNone / PropRoadblock / PropPassthrough
 	var nodeGrid [maxGenGrid][maxGenGrid]int
 	var hTrack [maxGenGrid][maxGenGrid]bool
 	var vTrack [maxGenGrid][maxGenGrid]bool
@@ -185,17 +310,9 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 		return true
 	}
 
-	// Start with an anchor station near the interior
-	startC := 1 + r.intn(cols-2)
-	startR := 1 + r.intn(rows-2)
-	addNode(startC, startR)
-
 	maxPassthroughs := 0
 	if (mechMask & MechPassthrough) != 0 {
-		maxPassthroughs = 1 + (cols-5)/2
-		if maxPassthroughs > 3 {
-			maxPassthroughs = 3
-		}
+		maxPassthroughs = prof.passQuota
 	}
 	passthroughCount := 0
 
@@ -207,7 +324,6 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 	}
 	oppDir := [4]int{DirS, DirW, DirN, DirE}
 
-	// Helper: check if adding an edge from (c0,r0) to (c1,r1) is valid, optionally creating a Passthrough crossing
 	canLaySegment := func(c0, r0, c1, r1 int, allowNewPass bool) (bool, int, int) {
 		isHoriz := r0 == r1
 		crossC, crossR := -1, -1
@@ -295,10 +411,60 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 		usedDirs[v] |= oppDir[dirIdx]
 	}
 
+	// Anchor station(s): when MechPassthrough is requested on >=5x5, seed a clean connected overpass motif!
+	if (mechMask&MechPassthrough) != 0 && cols >= 5 && rows >= 5 {
+		mc := 1 + r.intn(cols-2)
+		mr := 1 + r.intn(rows-2)
+		cL := mc - 1 - r.intn(mc)
+		cR := mc + 1 + r.intn(cols-1-mc)
+		rT := mr - 1 - r.intn(mr)
+		rB := mr + 1 + r.intn(rows-1-mr)
+
+		nL := addNode(cL, mr)
+		nR := addNode(cR, mr)
+		nT := addNode(mc, rT)
+		nB := addNode(mc, rB)
+		// Corner node linking the horizontal & vertical branches so the whole graph starts 100% connected!
+		cornerMode := r.intn(4)
+		var nC int
+		wH := 1
+		if r.intn(100) < prof.doublePct {
+			wH = 2
+		}
+		wV := 1
+		if r.intn(100) < prof.doublePct {
+			wV = 2
+		}
+		commitEdge(nL, nR, 1, wH, -1, -1)       // East: nL -> nR
+		commitEdge(nT, nB, 2, wV, mc, mr)       // South: nT -> nB across overpass (mc, mr)
+		switch cornerMode {
+		case 0:
+			nC = addNode(cL, rT)
+			commitEdge(nC, nT, 1, 1, -1, -1)
+			commitEdge(nC, nL, 2, 1, -1, -1)
+		case 1:
+			nC = addNode(cR, rT)
+			commitEdge(nT, nC, 1, 1, -1, -1)
+			commitEdge(nC, nR, 2, 1, -1, -1)
+		case 2:
+			nC = addNode(cL, rB)
+			commitEdge(nL, nC, 2, 1, -1, -1)
+			commitEdge(nC, nB, 1, 1, -1, -1)
+		default:
+			nC = addNode(cR, rB)
+			commitEdge(nR, nC, 2, 1, -1, -1)
+			commitEdge(nB, nC, 1, 1, -1, -1)
+		}
+	} else {
+		startC := 1 + r.intn(cols-2)
+		startR := 1 + r.intn(rows-2)
+		addNode(startC, startR)
+	}
+
 	// Phase 1: Grow connected spanning tree of stations
-	for attempts := 0; attempts < 550 && res.nodeCnt < targetNodes; attempts++ {
+	for attempts := 0; attempts < 550 && res.nodeCnt < prof.targetNodes; attempts++ {
 		u := r.intn(res.nodeCnt)
-		if deg[u] >= 6 {
+		if deg[u] >= prof.maxNodeDeg {
 			continue
 		}
 		dIdx := r.intn(4)
@@ -307,7 +473,6 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 		}
 		dc, dr := dirs[dIdx][0], dirs[dIdx][1]
 
-		// Prefer step distance 2..4 for crisp spacing; allow 1 occasionally
 		maxDist := 0
 		for step := 1; step < cols+rows; step++ {
 			nc := res.nodes[u].Col + dc*step
@@ -327,9 +492,6 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 		dist := 1
 		if maxDist >= 2 {
 			minD := 2
-			if maxDist >= 4 && r.intn(4) == 0 {
-				minD = 2
-			}
 			span := maxDist - minD + 1
 			if span > 3 {
 				span = 3
@@ -342,12 +504,11 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 		nc := res.nodes[u].Col + dc*dist
 		nr := res.nodes[u].Row + dr*dist
 
-		// Don't land on top of an existing track or prop
 		if nodeGrid[nr][nc] >= 0 || hTrack[nr][nc] || vTrack[nr][nc] || propGrid[nr][nc] != PropNone {
 			continue
 		}
 
-		allowPass := (mechMask&MechPassthrough) != 0 && res.nodeCnt >= 4
+		allowPass := (mechMask&MechPassthrough) != 0 && res.nodeCnt >= 3
 		ok, cc, cr := canLaySegment(res.nodes[u].Col, res.nodes[u].Row, nc, nr, allowPass)
 		if !ok {
 			continue
@@ -355,18 +516,21 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 
 		v := addNode(nc, nr)
 		w := 1
-		if r.intn(100) < 38 && deg[u]+2 <= 8 {
+		if r.intn(100) < prof.doublePct && deg[u]+2 <= prof.maxNodeDeg {
 			w = 2
 		}
 		commitEdge(u, v, dIdx, w, cc, cr)
 	}
 
-	// Phase 2: Add non-trivial loops (and intentional Passthrough crossings when enabled!)
-	maxExtra := 2 + res.nodeCnt/4
+	// Phase 2: Add non-trivial loops (0 on L1 Plain Warmup! Guaranteed crossing attempt when Passthrough enabled)
+	maxExtra := prof.maxLoops
+	if (mechMask&MechPassthrough) != 0 && passthroughCount == 0 && maxExtra < 1 {
+		maxExtra = 1
+	}
 	extraAdded := 0
-	for attempts := 0; attempts < 240 && extraAdded < maxExtra; attempts++ {
+	for attempts := 0; attempts < 260 && extraAdded < maxExtra; attempts++ {
 		u := r.intn(res.nodeCnt)
-		if deg[u] >= 7 {
+		if deg[u] >= prof.maxNodeDeg {
 			continue
 		}
 		dIdx := r.intn(4)
@@ -375,7 +539,6 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 		}
 		dc, dr := dirs[dIdx][0], dirs[dIdx][1]
 
-		// Scan for first visible orthogonal station in direction dIdx
 		v := -1
 		for step := 1; step < cols+rows; step++ {
 			nc := res.nodes[u].Col + dc*step
@@ -388,7 +551,7 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 				break
 			}
 		}
-		if v < 0 || deg[v] >= 7 || (usedDirs[v]&oppDir[dIdx]) != 0 {
+		if v < 0 || deg[v] >= prof.maxNodeDeg || (usedDirs[v]&oppDir[dIdx]) != 0 {
 			continue
 		}
 		allowPass := (mechMask & MechPassthrough) != 0
@@ -396,12 +559,11 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 		if !ok {
 			continue
 		}
-		// If we still need at least 1 passthrough on a passthrough level, prefer crossing edges!
-		if (mechMask&MechPassthrough) != 0 && passthroughCount == 0 && cc < 0 && attempts < 140 {
+		if (mechMask&MechPassthrough) != 0 && passthroughCount == 0 && cc < 0 && attempts < 180 {
 			continue
 		}
 		w := 1
-		if r.intn(100) < 35 && deg[u]+2 <= 8 && deg[v]+2 <= 8 {
+		if r.intn(100) < prof.doublePct && deg[u]+2 <= prof.maxNodeDeg && deg[v]+2 <= prof.maxNodeDeg {
 			w = 2
 		}
 		commitEdge(u, v, dIdx, w, cc, cr)
@@ -418,12 +580,8 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 
 	// Phase 3: Apply Special Mechanic — Roadblocks on empty cells between non-connected visible stations
 	if (mechMask & MechRoadblock) != 0 {
-		rbQuota := 1 + (cols-5)/2
-		if rbQuota > 4 {
-			rbQuota = 4
-		}
+		rbQuota := prof.rbQuota
 		rbPlaced := 0
-		// First try to place Roadblocks directly on empty corridors between unconnected visible stations
 		for pass := 0; pass < 2 && rbPlaced < rbQuota; pass++ {
 			for tries := 0; tries < 120 && rbPlaced < rbQuota; tries++ {
 				c := r.intn(cols)
@@ -432,7 +590,6 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 					continue
 				}
 				if pass == 0 {
-					// Check if this cell lies between two visible horizontal or vertical stations
 					blocksSight := false
 					hasLeft, hasRight := false, false
 					for x := c - 1; x >= 0; x-- {
@@ -477,18 +634,14 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 		}
 	}
 
-	// Phase 4: Apply Special Mechanic — Directional Ports (block 1-2 unused ports while keeping all solution ports open)
+	// Phase 4: Apply Special Mechanic — Directional Ports
 	if (mechMask & MechDirectional) != 0 {
-		dirQuota := 2 + (cols-5)/2
-		if dirQuota > 5 {
-			dirQuota = 5
-		}
+		dirQuota := prof.dirQuota
 		dirApplied := 0
 		startOff := r.intn(res.nodeCnt)
 		for k := 0; k < res.nodeCnt && dirApplied < dirQuota; k++ {
 			i := (startOff + k) % res.nodeCnt
 			used := usedDirs[i]
-			// Count open bits in used (if < 4, we can safely close at least 1 unused direction!)
 			usedBits := 0
 			for b := 0; b < 4; b++ {
 				if (used & (1 << uint(b))) != 0 {
@@ -498,10 +651,8 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 			if usedBits == 0 || usedBits >= 4 {
 				continue
 			}
-			// Keep all solution directions open; optionally keep 1 extra unused direction for mystery
 			mask := used
 			if usedBits == 1 && r.intn(2) == 0 {
-				// Pick one unused direction to also leave open (so it's a 2-port L/straight node)
 				for b := 0; b < 4; b++ {
 					bit := 1 << uint(b)
 					if (mask & bit) == 0 {
@@ -519,10 +670,7 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, density in
 
 	// Phase 5: Apply Special Mechanic — Limitless Nodes (∞ wildcard capacity)
 	if (mechMask & MechLimitless) != 0 {
-		limQuota := 1 + (cols-5)/3
-		if limQuota > 3 {
-			limQuota = 3
-		}
+		limQuota := prof.limQuota
 		limApplied := 0
 		startOff := r.intn(res.nodeCnt)
 		for k := 0; k < res.nodeCnt && limApplied < limQuota; k++ {
@@ -553,7 +701,6 @@ func DailySpecForDate(dateKey uint32) (cols, rows, theme int, mechMask uint32, s
 	sz := sizes[(h>>4)%4]
 	cols, rows = sz, sz
 
-	// Rotate mechanics cleanly so every day feels fresh and chill
 	mechChoices := [6]uint32{
 		MechNone,
 		MechLimitless,

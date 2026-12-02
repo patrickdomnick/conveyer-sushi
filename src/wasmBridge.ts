@@ -92,99 +92,99 @@ export interface CampaignLevelMeta {
 const LEVEL_NAMES: readonly (readonly string[])[] = [
   [
     'First Bite',
+    'Endless Plate',
     'Bamboo Counter',
     'Salmon Run',
-    'Warm Broth',
-    'Endless Plate',
-    'Tea & Nigiri',
-    'Double Track',
-    'Lantern Belt',
     'Chef’s Counter',
-    'Kaiten Classic',
+    'Bonsai Barrier',
+    'Corner Seating',
+    'Lantern Rush',
+    'Overpass Bar',
+    'Grand Omakase',
   ],
   [
+    'Quiet Pond',
     'River Stone',
     'Lily Channel',
-    'Quiet Pond',
     'Mossy Reef',
-    'Stepping Arch',
-    'Koi Drift',
-    'Harbor Bend',
-    'Sunlit Stream',
-    'Deep Lagoon',
-    'Lotus Harbor',
+    'Lotus Basin',
+    'Endless Current',
+    'Harbor Gates',
+    'Tidal Crossing',
+    'Canal Aqueduct',
+    'Grand Lagoon',
   ],
   [
-    'Corner Turn',
-    'One-Way Plaza',
-    'Crossroads',
+    'Side Street',
+    'One-Way Turn',
+    'Corner Plaza',
     'Taxi Lane',
     'Midtown Loop',
-    'Green Wave',
-    'Avenue Grid',
-    'Evening Rush',
-    'Ring Road',
+    'Roadworks',
+    'Freeway Hub',
+    'Rush Hour',
+    'Skyway Ramp',
     'Grand Metro',
   ],
   [
+    'Packing Desk',
     'First Overpass',
-    'Packing Line',
     'Parcel Bridge',
-    'Sorting Hub',
-    'Express Chute',
-    'Cargo Crossing',
-    'Gift Dispatch',
+    'Sorting Line',
     'Twin Gantry',
-    'Master Depot',
+    'Cargo Crates',
+    'Chute Gates',
+    'Express Depot',
+    'Endless Belt',
     'Grand Factory',
   ],
 ];
 
 const LEVEL_SPECS: readonly (readonly [number, number, string?])[] = [
-  // World 0: Wood + Sushi
-  [5, MECH_MASK.NONE, 'Chill Warmup'],
-  [5, MECH_MASK.NONE],
-  [6, MECH_MASK.NONE],
-  [6, MECH_MASK.NONE],
-  [6, MECH_MASK.LIMITLESS, 'New: ∞ Limitless'],
-  [7, MECH_MASK.LIMITLESS],
-  [7, MECH_MASK.NONE],
-  [8, MECH_MASK.LIMITLESS],
-  [8, MECH_MASK.NONE],
-  [9, MECH_MASK.NONE, 'Classic 9×9'],
-  // World 1: Water + Fish
-  [6, MECH_MASK.ROADBLOCK, 'New: Roadblocks'],
+  // Track 0: Wood + Sushi | Signature: Limitless (∞)
+  [4, MECH_MASK.NONE, 'Plain Warmup'],
+  [5, MECH_MASK.LIMITLESS, 'New: ∞ Limitless'],
+  [5, MECH_MASK.LIMITLESS],
+  [6, MECH_MASK.LIMITLESS],
+  [7, MECH_MASK.LIMITLESS, 'Track Peak'],
+  [7, MECH_MASK.LIMITLESS | MECH_MASK.ROADBLOCK, '+ Roadblocks'],
+  [8, MECH_MASK.LIMITLESS | MECH_MASK.DIRECTIONAL, '+ Limited Ports'],
+  [8, MECH_MASK.LIMITLESS | MECH_MASK.ROADBLOCK | MECH_MASK.DIRECTIONAL],
+  [9, MECH_MASK.LIMITLESS | MECH_MASK.ROADBLOCK | MECH_MASK.PASSTHROUGH],
+  [10, MECH_MASK.LIMITLESS | MECH_MASK.ROADBLOCK | MECH_MASK.DIRECTIONAL | MECH_MASK.PASSTHROUGH, 'Max · All 4'],
+  // Track 1: Water + Fish | Signature: Roadblocks (🧱)
+  [4, MECH_MASK.NONE, 'Plain Warmup'],
+  [5, MECH_MASK.ROADBLOCK, 'New: Roadblocks'],
+  [5, MECH_MASK.ROADBLOCK],
   [6, MECH_MASK.ROADBLOCK],
-  [7, MECH_MASK.ROADBLOCK],
-  [7, MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS],
-  [7, MECH_MASK.ROADBLOCK],
-  [8, MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS],
-  [8, MECH_MASK.ROADBLOCK],
-  [8, MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS],
-  [9, MECH_MASK.ROADBLOCK],
-  [9, MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS],
-  // World 2: Roads + Cars
-  [6, MECH_MASK.DIRECTIONAL, 'New: Limited Ports'],
+  [7, MECH_MASK.ROADBLOCK, 'Track Peak'],
+  [7, MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS, '+ ∞ Limitless'],
+  [8, MECH_MASK.ROADBLOCK | MECH_MASK.DIRECTIONAL, '+ Limited Ports'],
+  [8, MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS | MECH_MASK.DIRECTIONAL],
+  [9, MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS | MECH_MASK.PASSTHROUGH],
+  [10, MECH_MASK.LIMITLESS | MECH_MASK.ROADBLOCK | MECH_MASK.DIRECTIONAL | MECH_MASK.PASSTHROUGH, 'Max · All 4'],
+  // Track 2: Roads + Cars | Signature: Limited Ports (🧭)
+  [4, MECH_MASK.NONE, 'Plain Warmup'],
+  [5, MECH_MASK.DIRECTIONAL, 'New: Limited Ports'],
+  [5, MECH_MASK.DIRECTIONAL],
   [6, MECH_MASK.DIRECTIONAL],
-  [7, MECH_MASK.DIRECTIONAL],
-  [7, MECH_MASK.DIRECTIONAL | MECH_MASK.ROADBLOCK],
-  [7, MECH_MASK.DIRECTIONAL | MECH_MASK.LIMITLESS],
-  [8, MECH_MASK.DIRECTIONAL | MECH_MASK.ROADBLOCK],
-  [8, MECH_MASK.DIRECTIONAL],
+  [7, MECH_MASK.DIRECTIONAL, 'Track Peak'],
+  [7, MECH_MASK.DIRECTIONAL | MECH_MASK.ROADBLOCK, '+ Roadblocks'],
+  [8, MECH_MASK.DIRECTIONAL | MECH_MASK.LIMITLESS, '+ ∞ Limitless'],
   [8, MECH_MASK.DIRECTIONAL | MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS],
-  [9, MECH_MASK.DIRECTIONAL | MECH_MASK.ROADBLOCK],
-  [9, MECH_MASK.DIRECTIONAL | MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS],
-  // World 3: Factory + Packages
-  [6, MECH_MASK.PASSTHROUGH, 'New: Overpass'],
-  [7, MECH_MASK.PASSTHROUGH],
-  [7, MECH_MASK.PASSTHROUGH | MECH_MASK.ROADBLOCK],
-  [8, MECH_MASK.PASSTHROUGH | MECH_MASK.LIMITLESS],
-  [8, MECH_MASK.PASSTHROUGH | MECH_MASK.DIRECTIONAL],
-  [9, MECH_MASK.PASSTHROUGH | MECH_MASK.ROADBLOCK],
-  [9, MECH_MASK.LIMITLESS | MECH_MASK.ROADBLOCK | MECH_MASK.DIRECTIONAL | MECH_MASK.PASSTHROUGH],
-  [10, MECH_MASK.PASSTHROUGH | MECH_MASK.ROADBLOCK],
-  [10, MECH_MASK.PASSTHROUGH | MECH_MASK.DIRECTIONAL | MECH_MASK.LIMITLESS],
-  [10, MECH_MASK.LIMITLESS | MECH_MASK.ROADBLOCK | MECH_MASK.DIRECTIONAL | MECH_MASK.PASSTHROUGH, 'Grand 10×10'],
+  [9, MECH_MASK.DIRECTIONAL | MECH_MASK.ROADBLOCK | MECH_MASK.PASSTHROUGH],
+  [10, MECH_MASK.LIMITLESS | MECH_MASK.ROADBLOCK | MECH_MASK.DIRECTIONAL | MECH_MASK.PASSTHROUGH, 'Max · All 4'],
+  // Track 3: Factory + Packages | Signature: Overpass Bridges (🌉)
+  [4, MECH_MASK.NONE, 'Plain Warmup'],
+  [5, MECH_MASK.PASSTHROUGH, 'New: Overpass'],
+  [5, MECH_MASK.PASSTHROUGH],
+  [6, MECH_MASK.PASSTHROUGH],
+  [7, MECH_MASK.PASSTHROUGH, 'Track Peak'],
+  [7, MECH_MASK.PASSTHROUGH | MECH_MASK.ROADBLOCK, '+ Roadblocks'],
+  [8, MECH_MASK.PASSTHROUGH | MECH_MASK.DIRECTIONAL, '+ Limited Ports'],
+  [8, MECH_MASK.PASSTHROUGH | MECH_MASK.ROADBLOCK | MECH_MASK.DIRECTIONAL],
+  [9, MECH_MASK.PASSTHROUGH | MECH_MASK.ROADBLOCK | MECH_MASK.LIMITLESS],
+  [10, MECH_MASK.LIMITLESS | MECH_MASK.ROADBLOCK | MECH_MASK.DIRECTIONAL | MECH_MASK.PASSTHROUGH, 'Max · All 4'],
 ];
 
 export const CAMPAIGN_LEVELS: readonly CampaignLevelMeta[] = LEVEL_SPECS.map(([size, mechMask, tag], idx) => {
@@ -307,6 +307,7 @@ interface SimExports {
   sim_reset: () => void;
   sim_restart: () => void;
   sim_load_campaign: (idx: number) => void;
+  sim_load_classic: () => void;
   sim_load_daily: (dateKey: number) => void;
   sim_load_random: (seed: number, diffTier: number, themeIdx: number) => void;
   sim_load_custom: (seed: number, cols: number, rows: number, themeIdx: number, mechMask: number) => void;
@@ -441,6 +442,14 @@ export class WasmSimulation {
     }
   }
 
+  loadClassicReference(themeOverride: number | null = null): void {
+    this.exports.sim_load_classic();
+    this.activeLabel = 'Original 9×9 Classic';
+    if (themeOverride !== null) {
+      this.setTheme(themeOverride);
+    }
+  }
+
   loadDaily(dateKey: number, label: string, themeOverride: number | null = null): void {
     this.exports.sim_load_daily(dateKey >>> 0);
     this.activeLabel = `Daily · ${label}`;
@@ -457,8 +466,8 @@ export class WasmSimulation {
 
   loadCustom(opts: { seed: number; cols: number; rows: number; theme: number; mechMask: number }): void {
     const s = Math.max(1, Math.floor(opts.seed)) >>> 0;
-    const c = Math.max(5, Math.min(10, Math.floor(opts.cols)));
-    const r = Math.max(5, Math.min(10, Math.floor(opts.rows)));
+    const c = Math.max(4, Math.min(10, Math.floor(opts.cols)));
+    const r = Math.max(4, Math.min(10, Math.floor(opts.rows)));
     const t = Math.max(0, Math.min(THEMES.length - 1, Math.floor(opts.theme)));
     this.exports.sim_load_custom(s, c, r, t, (opts.mechMask >>> 0) & 0x0f);
     this.activeLabel = `Custom ${c}×${r}`;

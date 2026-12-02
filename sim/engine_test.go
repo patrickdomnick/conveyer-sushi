@@ -28,65 +28,92 @@ func solveFromStoredSolution(t *testing.T, e *Engine) {
 	}
 }
 
-func TestAll40CampaignLevelsAreValidAndSolvable(t *testing.T) {
-	var e Engine
-	for id := 0; id < TotalCampaign; id++ {
-		e.LoadCampaignLevel(id)
-		if e.NodeCount < 5 {
-			t.Fatalf("campaign level %d has too few nodes: %d", id, e.NodeCount)
-		}
-		solveFromStoredSolution(t, &e)
-	}
-
-	// Verify all 4 mechanic intro levels genuinely contain their signature mechanic!
-	e.LoadCampaignLevel(4) // Endless Plate (Limitless)
-	hasLim := false
+func countMechanics(e *Engine) (lim, rb, dir, pass int) {
 	for i := 0; i < e.NodeCount; i++ {
 		if e.Nodes[i].Limitless {
-			hasLim = true
+			lim++
+		}
+		if e.Nodes[i].DirMask != DirAll {
+			dir++
 		}
 	}
-	if !hasLim {
-		t.Fatal("Campaign L5 (id=4) must contain at least 1 Limitless node")
-	}
-
-	e.LoadCampaignLevel(10) // River Stone (Roadblock)
-	hasRb := false
 	for i := 0; i < e.PropCount; i++ {
 		if e.Props[i].Kind == PropRoadblock {
-			hasRb = true
+			rb++
+		} else if e.Props[i].Kind == PropPassthrough {
+			pass++
 		}
 	}
-	if !hasRb {
-		t.Fatal("Campaign L11 (id=10) must contain at least 1 Roadblock")
-	}
+	return
+}
 
-	e.LoadCampaignLevel(20) // Corner Turn (Directional)
-	hasDir := false
-	for i := 0; i < e.NodeCount; i++ {
-		if e.Nodes[i].DirMask != DirAll {
-			hasDir = true
-		}
-	}
-	if !hasDir {
-		t.Fatal("Campaign L21 (id=20) must contain at least 1 Directional node")
-	}
+func TestAll40CampaignLevelsScalingAndSolvability(t *testing.T) {
+	var e Engine
+	worldSig := [NumWorlds]uint32{MechLimitless, MechRoadblock, MechDirectional, MechPassthrough}
 
-	e.LoadCampaignLevel(30) // First Overpass (Passthrough)
-	hasPass := false
-	for i := 0; i < e.PropCount; i++ {
-		if e.Props[i].Kind == PropPassthrough {
-			hasPass = true
+	for w := 0; w < NumWorlds; w++ {
+		sig := worldSig[w]
+		var prevSize int
+		for lv := 0; lv < LevelsPerWorld; lv++ {
+			id := w*LevelsPerWorld + lv
+			e.LoadCampaignLevel(id)
+			if e.GridCols < prevSize {
+				t.Fatalf("world %d L%d shrank from %d to %d", w, lv+1, prevSize, e.GridCols)
+			}
+			prevSize = e.GridCols
+			solveFromStoredSolution(t, &e)
+
+			lim, rb, dir, pass := countMechanics(&e)
+			spec := CampaignLevels[id]
+
+			switch lv {
+			case 0: // L1: 4x4 Plain Warmup, few stations & few connectors!
+				if e.GridCols != 4 || spec.MechMask != MechNone {
+					t.Fatalf("world %d L1 must be 4x4 plain, got %dx%d mask=%d", w, e.GridCols, e.GridRows, spec.MechMask)
+				}
+				if e.NodeCount > 6 || e.ActiveBelts > 8 {
+					t.Fatalf("world %d L1 should be small & low-connector, got nodes=%d belts=%d", w, e.NodeCount, e.ActiveBelts)
+				}
+				if lim+rb+dir+pass != 0 {
+					t.Fatalf("world %d L1 must have 0 special mechanics", w)
+				}
+			case 1: // L2: 5x5 Signature Mechanic Intro
+				if e.GridCols != 5 || spec.MechMask != sig {
+					t.Fatalf("world %d L2 must be 5x5 signature (%d), got %dx%d mask=%d", w, sig, e.GridCols, e.GridRows, spec.MechMask)
+				}
+			case 2, 3, 4: // L3-L5: Solo signature mechanic ramp
+				if spec.MechMask != sig {
+					t.Fatalf("world %d L%d must stay on signature mechanic %d, got %d", w, lv+1, sig, spec.MechMask)
+				}
+			case 9: // L10: 10x10 Max Difficulty Finale with ALL 4 special mechanics!
+				if e.GridCols != 10 || spec.MechMask != MechAll {
+					t.Fatalf("world %d L10 must be 10x10 MechAll, got %dx%d mask=%d", w, e.GridCols, e.GridRows, spec.MechMask)
+				}
+				if lim == 0 || rb == 0 || dir == 0 || pass == 0 {
+					t.Fatalf("world %d L10 must contain all 4 mechanics on board, got lim=%d rb=%d dir=%d pass=%d", w, lim, rb, dir, pass)
+				}
+			}
+
+			// Verify every requested mechanic bit actually appears on the generated board!
+			if (spec.MechMask&MechLimitless) != 0 && lim == 0 {
+				t.Fatalf("campaign id=%d missing Limitless node", id)
+			}
+			if (spec.MechMask&MechRoadblock) != 0 && rb == 0 {
+				t.Fatalf("campaign id=%d missing Roadblock prop", id)
+			}
+			if (spec.MechMask&MechDirectional) != 0 && dir == 0 {
+				t.Fatalf("campaign id=%d missing Directional node", id)
+			}
+			if (spec.MechMask&MechPassthrough) != 0 && pass == 0 {
+				t.Fatalf("campaign id=%d missing Passthrough overpass", id)
+			}
 		}
-	}
-	if !hasPass {
-		t.Fatal("Campaign L31 (id=30) must contain at least 1 Passthrough Overpass")
 	}
 }
 
-func TestReferenceKaitenClassicLevel9(t *testing.T) {
+func TestReferenceKaitenClassicBonus(t *testing.T) {
 	var e Engine
-	e.LoadCampaignLevel(9) // World I Finale: exact 9x9 reference puzzle
+	e.LoadClassicReference()
 	if e.GridCols != 9 || e.GridRows != 9 || e.NodeCount != 23 {
 		t.Fatalf("expected 9x9 with 23 nodes, got %dx%d with %d", e.GridCols, e.GridRows, e.NodeCount)
 	}
@@ -210,7 +237,7 @@ func TestDailyRandomAndCustomModes(t *testing.T) {
 
 func TestPCHoverCorridorAndRightClick(t *testing.T) {
 	var e Engine
-	e.LoadCampaignLevel(9)
+	e.LoadClassicReference()
 	n00 := nodeAt(t, &e, 0, 0)
 	n20 := nodeAt(t, &e, 2, 0)
 	midX := (e.Nodes[n00].WorldX + e.Nodes[n20].WorldX) * 0.5

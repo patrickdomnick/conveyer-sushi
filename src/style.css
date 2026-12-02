@@ -696,6 +696,69 @@ body {
   font-weight: 700;
 }
 
+.classic-bonus-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(245, 194, 73, 0.42);
+  background: linear-gradient(135deg, rgba(235, 88, 56, 0.18), rgba(245, 194, 73, 0.12));
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 150ms ease, background 150ms ease;
+}
+
+.classic-bonus-btn:hover {
+  border-color: rgba(245, 194, 73, 0.72);
+}
+
+.classic-bonus-btn:active {
+  transform: scale(0.98);
+}
+
+.classic-bonus-btn.is-done {
+  border-color: rgba(46, 196, 134, 0.55);
+  background: linear-gradient(135deg, rgba(46, 196, 134, 0.16), rgba(46, 196, 134, 0.08));
+}
+
+.classic-bonus-left {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  gap: 2px;
+}
+
+.classic-bonus-eyebrow {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--accent-gold);
+}
+
+.classic-bonus-left strong {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.classic-bonus-left span:last-child {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.classic-bonus-status {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--accent-gold);
+  white-space: nowrap;
+}
+
+.classic-bonus-btn.is-done .classic-bonus-status {
+  color: var(--accent-jade);
+}
+
 .daily-list {
   display: flex;
   flex-direction: column;

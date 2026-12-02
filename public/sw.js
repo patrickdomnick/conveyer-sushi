@@ -1,4 +1,4 @@
-const CACHE_NAME = 'conveyor-sushi-v2';
+const CACHE_NAME = 'conveyor-sushi-v3';
 const CORE_PRECACHE_URLS = [
   './',
   './index.html',

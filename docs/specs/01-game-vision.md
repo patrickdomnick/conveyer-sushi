@@ -61,11 +61,13 @@ Strict guardrails block illegal crossings, over-capacity placements, and closed 
 ## 4. Game Menu & Modes
 
 Floating glassmorphic **4-Row Start Menu** rendered over the live raytraced 3D scene:
-1. **Continue Campaign** (Primary Hero CTA): Next uncompleted level across **4 Worlds × 10 Levels = 40 Levels**, scaling smoothly from `5×5` chill warmups up to `10×10` multi-mechanic puzzles:
-   - **World I — Hinoki Kitchen (Wood + Sushi)**: `L1–L10` (`5×5` → `9×9`, introduces **Limitless `∞`**, culminates in the exact 9×9 *Kaiten Classic* from the reference photo!).
-   - **World II — Koi Lagoon (Water + Fish)**: `L11–L20` (`6×6` → `9×9`, introduces **Roadblocks** + combines Limitless).
-   - **World III — Metro Loops (Roads + Cars)**: `L21–L30` (`6×6` → `9×9`, introduces **Directional Ports** + combines Roadblocks).
-   - **World IV — Parcel Works (Factory + Packages)**: `L31–L40` (`6×6` → `10×10`, introduces **Passthrough Overpasses** + multi-mechanic finale).
+1. **Continue Campaign** (Primary Hero CTA): Next uncompleted level across **4 Tracks/Worlds × 10 Levels = 40 Levels** plus the handcrafted **Original 9×9 Classic** bonus card. Every Track follows the same intuitive 10-level curve:
+   - **L1 (`4×4`, Plain Warmup)**: 4–5 stations, 0 loops, few connectors, no special mechanics.
+   - **L2 (`5×5`, Signature Intro)**: Gently introduces that Track's signature mechanic (`Wood + Sushi → ∞ Limitless`, `Water + Fish → 🧱 Roadblocks`, `Roads + Cars → 🧭 Directional Ports`, `Factory + Packages → 🌉 Passthrough Overpass`).
+   - **L3–L5 (`5×5` → `7×7`, Track Mastery)**: Scales board size, loops, and twin tracks up to the Track's solo-mechanic peak at L5.
+   - **L6–L9 (`7×7` → `9×9`, Cross-Track Mix)**: Introduces mechanics from the other categories (`2` mechanics on L6–L7 → `3` mechanics on L8–L9).
+   - **L10 (`10×10`, Max Finale)**: Maximum difficulty combining **all 4 special mechanics**.
+   - **Bonus — Original 9×9 Classic**: The exact handcrafted 9×9, 23-station *Fließbänder* puzzle from the reference card, 1 tap away in the Campaign Worlds sheet.
 2. **Map of the Day + Daily Archive**: Deterministic date-seeded (`YYYYMMDD`) daily puzzle with rotating theme & mechanics, plus a chill archive of completed past days.
 3. **Random Studio + Custom Sandbox**:
    - *Random Studio*: Pick difficulty (`Chill 5×5`, `Cozy 7×7`, `Classic 9×9`, `Grand 10×10`), theme, and shareable seed.

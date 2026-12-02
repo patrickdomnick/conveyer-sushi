@@ -161,19 +161,26 @@ test('@mobile iPhone 16 — Start Menu, 4 Themes, 4 Special Mechanics, Daily/Ran
   await stepTicks(page, 2);
   await page.screenshot({ path: 'test-results/v1-menu.png' });
 
-  // Open Campaign Level Select and verify 4 world tabs x 10 levels
+  // Open Campaign Level Select and verify 4 world tabs x 10 levels + Original 9x9 Classic bonus card
   await page.locator('#btn-mode-campaign').click({ force: true });
   await expect(page.locator('#sheet-campaign')).toBeVisible();
   expect(await page.locator('#campaign-world-tabs .world-tab').count()).toBe(4);
   expect(await page.locator('#campaign-level-grid .level-card').count()).toBe(10);
-  await page.locator('#sheet-campaign [data-close-sheet]').click({ force: true });
+  await expect(page.locator('#btn-campaign-classic')).toBeVisible();
+  await page.locator('#btn-campaign-classic').click({ force: true });
+  await stepTicks(page, 6);
+  const classicSt = await getState(page);
+  expect(classicSt.levelId).toBe(40);
+  expect(classicSt.gridCols).toBe(9);
+  expect(classicSt.totalNodes).toBe(23);
 
-  // 2. Render & audit all 4 themes with live tracks, props & 3D travelers!
+  // 2. Render & audit all 4 themes on each Track's L2 signature mechanic intro + L10 10x10 All-4 Finale!
   const themeShowcase = [
-    { level: 9, file: 'v1-theme-sushi.png', expectedTheme: 0 }, // World I: Wood + Sushi (9x9 Kaiten Classic)
-    { level: 10, file: 'v1-theme-water.png', expectedTheme: 1 }, // World II: Water + Fish (w/ Roadblocks)
-    { level: 20, file: 'v1-theme-roads.png', expectedTheme: 2 }, // World III: Roads + Cars (w/ Directional Ports)
-    { level: 30, file: 'v1-theme-factory.png', expectedTheme: 3 }, // World IV: Factory + Packages (w/ Overpass)
+    { level: 1, file: 'v1-theme-sushi.png', expectedTheme: 0, check: 'limitless' as const }, // Track 0 L2: Wood + Sushi (∞ Limitless)
+    { level: 11, file: 'v1-theme-water.png', expectedTheme: 1, check: 'roadblock' as const }, // Track 1 L2: Water + Fish (🧱 Roadblocks)
+    { level: 21, file: 'v1-theme-roads.png', expectedTheme: 2, check: 'directional' as const }, // Track 2 L2: Roads + Cars (🧭 Limited Ports)
+    { level: 31, file: 'v1-theme-factory.png', expectedTheme: 3, check: 'passthrough' as const }, // Track 3 L2: Factory + Packages (🌉 Overpass)
+    { level: 39, file: 'v1-finale-10x10.png', expectedTheme: 3, check: 'all4' as const }, // Track 3 L10: 10x10 Max Difficulty Finale (All 4)
   ];
 
   for (const item of themeShowcase) {
@@ -181,10 +188,12 @@ test('@mobile iPhone 16 — Start Menu, 4 Themes, 4 Special Mechanics, Daily/Ran
       const api = (window as unknown as { __GAME_TEST__: { loadCampaign: (i: number) => void; getState: () => StateSnap; cycleEdge: (a: number, b: number) => boolean } }).__GAME_TEST__;
       api.loadCampaign(lv);
       const st = api.getState();
-      // Place several solution edges so live tracks & 3D travelers (sushi/koi/cars/packages) shine!
+      // Place ~65% of solution edges (strictly < all) so live tracks, active numbers & 3D travelers shine mid-game!
+      const solEdges = st.edges.filter((e) => e.solutionCount > 0);
+      const targetPlaced = Math.max(2, Math.min(solEdges.length - 1, st.gridCols >= 10 ? 12 : Math.floor(solEdges.length * 0.65)));
       let placed = 0;
-      for (const e of st.edges) {
-        if (e.solutionCount > 0 && placed < 7) {
+      for (const e of solEdges) {
+        if (placed < targetPlaced) {
           for (let k = 0; k < e.solutionCount; k++) api.cycleEdge(e.a, e.b);
           placed++;
         }
@@ -194,11 +203,23 @@ test('@mobile iPhone 16 — Start Menu, 4 Themes, 4 Special Mechanics, Daily/Ran
     const st = await getState(page);
     expect(st.themeIndex).toBe(item.expectedTheme);
     expect(st.renderer.validationErrors).toEqual([]);
-    if (item.level === 30) {
+    if (item.check === 'limitless') {
+      expect(st.nodes.some((n) => n.limitless)).toBe(true);
+    } else if (item.check === 'roadblock') {
+      expect(st.props.some((p) => p.kind === 'roadblock')).toBe(true);
+    } else if (item.check === 'directional') {
+      expect(st.nodes.some((n) => n.dirMask !== 15)).toBe(true);
+    } else if (item.check === 'passthrough') {
       expect(st.props.some((p) => p.kind === 'passthrough')).toBe(true);
       const gearBox = await page.locator('#btn-hud-settings').boundingBox();
       expect(gearBox).not.toBeNull();
       expect(gearBox!.x + gearBox!.width).toBeLessThanOrEqual(393);
+    } else if (item.check === 'all4') {
+      expect(st.gridCols).toBe(10);
+      expect(st.nodes.some((n) => n.limitless)).toBe(true);
+      expect(st.props.some((p) => p.kind === 'roadblock')).toBe(true);
+      expect(st.nodes.some((n) => n.dirMask !== 15)).toBe(true);
+      expect(st.props.some((p) => p.kind === 'passthrough')).toBe(true);
     }
     const png = await page.screenshot({ path: `test-results/${item.file}` });
     const audit = await auditPng(page, png);
@@ -214,10 +235,11 @@ test('@mobile iPhone 16 — Start Menu, 4 Themes, 4 Special Mechanics, Daily/Ran
   expect(st.totalNodes).toBeGreaterThanOrEqual(8);
 
   await page.evaluate(() => {
-    (window as unknown as { __GAME_TEST__: { loadRandom: (s: number, d: number, t: number) => void } }).__GAME_TEST__.loadRandom(123456, 1, 1);
+    (window as unknown as { __GAME_TEST__: { loadRandom: (s: number, d: number, t: number) => void } }).__GAME_TEST__.loadRandom(123456, 0, 1);
   });
   st = await getState(page);
   expect(st.mode).toBe('random');
+  expect(st.gridCols).toBe(4);
   expect(st.themeIndex).toBe(1);
 
   // Custom Sandbox 8x8 with ALL 4 special mechanics enabled
@@ -246,11 +268,15 @@ test('@mobile iPhone 16 — Start Menu, 4 Themes, 4 Special Mechanics, Daily/Ran
     expect((await getState(page)).alertKind).toBe('port_closed');
   }
 
-  // 4. Autonomously solve Campaign Level 0 (5x5 First Bite) via real pointer gestures & verify Chill Victory + Persistence
+  // 4. Autonomously solve Campaign Level 0 (4x4 Plain Warmup: First Bite) via real pointer gestures & verify Chill Victory + Persistence
   await page.evaluate(() => {
     (window as unknown as { __GAME_TEST__: { loadCampaign: (i: number) => void } }).__GAME_TEST__.loadCampaign(0);
   });
   const lv0 = await getState(page);
+  expect(lv0.gridCols).toBe(4);
+  expect(lv0.totalNodes).toBeLessThanOrEqual(6);
+  expect(lv0.props.length).toBe(0);
+  expect(lv0.nodes.every((n) => !n.limitless && n.dirMask === 15)).toBe(true);
   for (const e of lv0.edges) {
     if (e.solutionCount <= 0) continue;
     const na = lv0.nodes[e.a];
@@ -324,14 +350,13 @@ test('@desktop PC Landscape — Zoomed Framing, Mouse Hover, Corridor Left-Click
   st = await getState(page);
   expect(st.activeBelts).toBe(1);
 
-  // Place a few more tracks & capture desktop landscape screenshot
+  // Place a couple more tracks (leaving at least one unplaced) & capture desktop landscape screenshot
   await page.evaluate(() => {
     const api = (window as unknown as { __GAME_TEST__: { getState: () => StateSnap; cycleEdge: (a: number, b: number) => boolean } }).__GAME_TEST__;
     const cur = api.getState();
-    for (const e of cur.edges) {
-      if (e.solutionCount > 0 && e.count === 0) {
-        api.cycleEdge(e.a, e.b);
-      }
+    const remaining = cur.edges.filter((e) => e.solutionCount > 0 && e.count === 0);
+    for (let i = 0; i < Math.max(0, remaining.length - 1); i++) {
+      api.cycleEdge(remaining[i].a, remaining[i].b);
     }
   });
   await stepTicks(page, 14);

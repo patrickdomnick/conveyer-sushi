@@ -217,12 +217,19 @@ func (e *Engine) LoadCampaignLevel(index int) {
 	e.MechMask = spec.MechMask
 	e.ThemeIdx = spec.Theme
 
-	if spec.Handcrafted {
-		e.loadLevelData(spec.Cols, spec.Rows, ReferenceKaitenClassicNodes, nil, ReferenceKaitenClassicSolution)
-		return
-	}
-	gen := generatePuzzle(spec.Cols, spec.Rows, spec.Seed, spec.MechMask, spec.Density)
+	gen := generatePuzzle(spec.Cols, spec.Rows, spec.Seed, spec.MechMask, spec.Difficulty)
 	e.loadLevelData(spec.Cols, spec.Rows, gen.nodes[:gen.nodeCnt], gen.props[:gen.propCnt], gen.solEdges[:gen.solCnt])
+}
+
+// LoadClassicReference loads the handcrafted 9x9, 23-station Kaiten Classic bonus puzzle.
+func (e *Engine) LoadClassicReference() {
+	e.Mode = ModeCampaign
+	e.LevelID = TotalCampaign // ID 40 = Bonus Classic
+	e.WorldIdx = ThemeWoodSushi
+	e.Seed = 10000
+	e.MechMask = MechNone
+	e.ThemeIdx = ThemeWoodSushi
+	e.loadLevelData(9, 9, ReferenceKaitenClassicNodes, nil, ReferenceKaitenClassicSolution)
 }
 
 func (e *Engine) LoadDaily(dateKey uint32) {
@@ -233,7 +240,11 @@ func (e *Engine) LoadDaily(dateKey uint32) {
 	e.Seed = seed
 	e.MechMask = mechMask
 	e.ThemeIdx = theme
-	gen := generatePuzzle(cols, rows, seed, mechMask, 2)
+	diff := 3
+	if cols >= 9 {
+		diff = 4
+	}
+	gen := generatePuzzle(cols, rows, seed, mechMask, diff)
 	e.loadLevelData(cols, rows, gen.nodes[:gen.nodeCnt], gen.props[:gen.propCnt], gen.solEdges[:gen.solCnt])
 }
 
@@ -244,7 +255,8 @@ func (e *Engine) LoadRandom(seed uint32, diffTier int, themeIdx int) {
 	if diffTier > 3 {
 		diffTier = 3
 	}
-	sizes := [4]int{5, 7, 9, 10}
+	sizes := [4]int{4, 7, 9, 10}
+	diffs := [4]int{0, 3, 4, 5}
 	mechs := [4]uint32{
 		MechNone,
 		MechLimitless | MechRoadblock,
@@ -261,19 +273,19 @@ func (e *Engine) LoadRandom(seed uint32, diffTier int, themeIdx int) {
 	e.Seed = seed
 	e.MechMask = mechs[diffTier]
 	e.ThemeIdx = themeIdx
-	gen := generatePuzzle(sz, sz, seed, mechs[diffTier], diffTier)
+	gen := generatePuzzle(sz, sz, seed, mechs[diffTier], diffs[diffTier])
 	e.loadLevelData(sz, sz, gen.nodes[:gen.nodeCnt], gen.props[:gen.propCnt], gen.solEdges[:gen.solCnt])
 }
 
 func (e *Engine) LoadCustomGenerated(seed uint32, cols, rows, themeIdx int, mechMask uint32) {
-	if cols < 5 {
-		cols = 5
+	if cols < 4 {
+		cols = 4
 	}
 	if cols > 10 {
 		cols = 10
 	}
-	if rows < 5 {
-		rows = 5
+	if rows < 4 {
+		rows = 4
 	}
 	if rows > 10 {
 		rows = 10
@@ -287,14 +299,19 @@ func (e *Engine) LoadCustomGenerated(seed uint32, cols, rows, themeIdx int, mech
 	e.Seed = seed
 	e.MechMask = mechMask & MechAll
 	e.ThemeIdx = themeIdx
-	density := 1
-	if cols >= 8 || rows >= 8 {
-		density = 2
+	diff := 2
+	if cols <= 4 && rows <= 4 {
+		diff = 0
+	} else if cols <= 5 && rows <= 5 {
+		diff = 1
+	} else if cols >= 9 || rows >= 9 {
+		diff = 5
+	} else if cols >= 8 || rows >= 8 {
+		diff = 4
+	} else if cols >= 7 || rows >= 7 {
+		diff = 3
 	}
-	if cols >= 10 || rows >= 10 {
-		density = 3
-	}
-	gen := generatePuzzle(cols, rows, seed, e.MechMask, density)
+	gen := generatePuzzle(cols, rows, seed, e.MechMask, diff)
 	e.loadLevelData(cols, rows, gen.nodes[:gen.nodeCnt], gen.props[:gen.propCnt], gen.solEdges[:gen.solCnt])
 }
 
@@ -307,8 +324,8 @@ func (e *Engine) loadLevelData(cols, rows int, nodes []NodeDef, props []PropDef,
 		maxSpan = float32(rows)
 	}
 	e.CellSize = 3.90 / maxSpan
-	if e.CellSize > 0.66 {
-		e.CellSize = 0.66
+	if e.CellSize > 0.86 {
+		e.CellSize = 0.86
 	}
 	e.BoardHalfW = float32(cols) * e.CellSize * 0.5
 	e.BoardHalfH = float32(rows) * e.CellSize * 0.5

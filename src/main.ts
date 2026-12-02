@@ -39,6 +39,7 @@ interface GameTestBridge {
   stepTicks: (ticks: number) => Promise<void>;
   openMenu: () => void;
   loadCampaign: (idx: number) => void;
+  loadClassic: () => void;
   loadDaily: (dateKey?: number) => void;
   loadRandom: (seed: number, diffTier: number, themeIdx: number) => void;
   loadCustom: (opts: { seed: number; cols: number; rows: number; theme: number; mechMask: number }) => void;
@@ -142,7 +143,7 @@ async function bootstrap(): Promise<void> {
   updateMuteIcon();
 
   const refreshStartMenuCopy = (): void => {
-    const doneCount = progress.completedCampaignIds.length;
+    const doneCount = progress.completedCampaignIds.filter((id) => id >= 0 && id < CAMPAIGN_LEVELS.length).length;
     if (menuProgressPill) {
       menuProgressPill.textContent = `4 WORLDS · ${doneCount} / ${CAMPAIGN_LEVELS.length} COMPLETED`;
     }
@@ -354,6 +355,16 @@ async function bootstrap(): Promise<void> {
     wakeLoop();
   };
 
+  const startClassicBonus = (): void => {
+    activeDailyIso = null;
+    sim.loadClassicReference(progress.themeOverride);
+    lastVictoryShown = false;
+    if (victorySheet) victorySheet.hidden = true;
+    setScreen('playing');
+    syncHudImmediate();
+    wakeLoop();
+  };
+
   const startDaily = (info: DailyDateInfo): void => {
     activeDailyIso = info.iso;
     sim.loadDaily(info.dateKey, info.label, progress.themeOverride);
@@ -391,6 +402,7 @@ async function bootstrap(): Promise<void> {
   const sheets = new SheetManager({
     getProgress: () => progress,
     onPlayCampaign: (id) => startCampaignLevel(id),
+    onPlayClassic: () => startClassicBonus(),
     onPlayDaily: (info) => startDaily(info),
     onPlayRandom: (seed, diff, theme) => startRandom(seed, diff, theme),
     onPlayCustom: (opts) => startCustom(opts),
@@ -670,6 +682,10 @@ async function bootstrap(): Promise<void> {
     loadCampaign: (idx: number) => {
       sheets.closeAll();
       startCampaignLevel(idx);
+    },
+    loadClassic: () => {
+      sheets.closeAll();
+      startClassicBonus();
     },
     loadDaily: (dateKey?: number) => {
       sheets.closeAll();

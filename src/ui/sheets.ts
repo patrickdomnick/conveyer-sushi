@@ -12,6 +12,7 @@ export type SheetId = 'campaign' | 'daily' | 'random' | 'custom' | 'settings';
 export interface SheetCallbacks {
   getProgress: () => ChillProgress;
   onPlayCampaign: (levelId: number) => void;
+  onPlayClassic: () => void;
   onPlayDaily: (info: DailyDateInfo) => void;
   onPlayRandom: (seed: number, diffTier: number, themeIdx: number) => void;
   onPlayCustom: (opts: { seed: number; cols: number; rows: number; theme: number; mechMask: number }) => void;
@@ -74,6 +75,12 @@ export class SheetManager {
       backdrop.addEventListener('click', (ev) => {
         if (ev.target === backdrop) this.closeAll();
       });
+    });
+
+    // Original 9x9 Classic bonus button inside Campaign sheet
+    document.getElementById('btn-campaign-classic')?.addEventListener('click', () => {
+      this.closeAll();
+      this.cb.onPlayClassic();
     });
 
     // Random Studio controls
@@ -158,7 +165,7 @@ export class SheetManager {
       card.dataset.levelId = String(lv.id);
       card.innerHTML = `
         <div class="level-card-top">
-          <span class="level-num">L${lv.id + 1}</span>
+          <span class="level-num">L${lv.indexInWorld + 1}</span>
           <span class="level-size">${lv.cols}×${lv.rows}</span>
           ${completed ? '<span class="level-check" aria-label="Completed">✓</span>' : ''}
         </div>
@@ -173,6 +180,20 @@ export class SheetManager {
         this.cb.onPlayCampaign(lv.id);
       });
       gridEl.appendChild(card);
+    }
+
+    const classicBtn = document.getElementById('btn-campaign-classic');
+    if (classicBtn) {
+      const classicDone = doneSet.has(40);
+      classicBtn.classList.toggle('is-done', classicDone);
+      classicBtn.innerHTML = `
+        <div class="classic-bonus-left">
+          <span class="classic-bonus-eyebrow">HANDCRAFTED BONUS · WOOD + SUSHI</span>
+          <strong>Original 9×9 Classic</strong>
+          <span>23-station reference board · Pure classic rules</span>
+        </div>
+        <span class="classic-bonus-status">${classicDone ? '✓ Completed' : 'Play ›'}</span>
+      `;
     }
   }
 
@@ -213,7 +234,7 @@ export class SheetManager {
     if (diffEl) {
       diffEl.innerHTML = '';
       const diffs = [
-        { id: 0, label: 'Chill 5×5' },
+        { id: 0, label: 'Chill 4×4' },
         { id: 1, label: 'Cozy 7×7' },
         { id: 2, label: 'Classic 9×9' },
         { id: 3, label: 'Grand 10×10' },
@@ -257,7 +278,7 @@ export class SheetManager {
 
     if (sizeEl) {
       sizeEl.innerHTML = '';
-      for (const sz of [5, 6, 7, 8, 9, 10]) {
+      for (const sz of [4, 5, 6, 7, 8, 9, 10]) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = `chip-btn${this.customSize === sz ? ' is-active' : ''}`;
