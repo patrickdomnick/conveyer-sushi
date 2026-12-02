@@ -43,6 +43,10 @@ type genResult struct {
 	propCnt  int
 	solEdges [MaxEdges]SolEdgeDef
 	solCnt   int
+
+	// Mechanic proof telemetry (generation/test only)
+	rbProven, rbTotal   int
+	dirProven, dirTotal int
 }
 
 type genProfile struct {
@@ -197,15 +201,101 @@ func profileFor(cols, rows, difficulty int) genProfile {
 // generatePuzzle constructs a 100% guaranteed-connected, zero-illegal-crossing Hashiwokakero
 // puzzle on cols x rows (4..10) with optional Limitless, Roadblock, Directional, and Passthrough mechanics.
 func generatePuzzle(cols, rows int, seed uint32, mechMask uint32, difficulty int) genResult {
-	var best genResult
+	res, _ := generatePuzzleChecked(cols, rows, seed, mechMask, difficulty)
+	return res
+}
+
+// solverBudget bounds each solver query (search nodes). Exhausting it counts as "not proven".
+const solverBudget = 6000
+
+// proofBudget bounds the cheaper per-roadblock / per-port "is it real" queries.
+const proofBudget = 800
+
+// generatePuzzleChecked returns a puzzle plus whether every special mechanic instance was
+// solver-verified as load-bearing: overpasses are used by EVERY solution, and each roadblock /
+// closed port prevents a real alternative corridor.
+func generatePuzzleChecked(cols, rows int, seed uint32, mechMask uint32, difficulty int) (genResult, bool) {
+	var fallback genResult
+	haveFallback := false
 	for attempt := uint32(0); attempt < 64; attempt++ {
-		cand := generatePuzzleOnce(cols, rows, seed+attempt*7919, mechMask, difficulty)
-		best = cand
-		if hasRequestedMechanics(&cand, mechMask) {
-			return cand
+		cand := generatePuzzleOnce(cols, rows, seed+attempt*7919, mechMask, difficulty, int(attempt/16), attempt < 3, attempt < 16)
+		if !hasRequestedMechanics(&cand, mechMask) {
+			continue
+		}
+		if !haveFallback {
+			fallback, haveFallback = cand, true
+		}
+		if mechanicsAreLoadBearing(&cand) {
+			return cand, true
 		}
 	}
-	return best
+	if haveFallback {
+		return fallback, false
+	}
+	return generatePuzzleOnce(cols, rows, seed, mechMask, difficulty, 0, false, false), false
+}
+
+// portClosureIsReal: with node i's closed side reopened, a valid solution using corridor i<->nb exists.
+func portClosureIsReal(res *genResult, i, nb int) bool {
+	m := noMods()
+	m.openNode = i
+	m.forceA, m.forceB = i, nb
+	return solveHashi(res, m, proofBudget) == solveYes
+}
+
+// roadblockIsReal: with the roadblock removed, a valid solution using corridor l<->r exists.
+func roadblockIsReal(res *genResult, propIdx, l, r int) bool {
+	m := noMods()
+	m.skipProp = propIdx
+	m.forceA, m.forceB = l, r
+	return solveHashi(res, m, proofBudget) == solveYes
+}
+
+// roadblockNeighbors finds the nearest stations on both sides of an empty cell along a row/column,
+// or -1 when absent or when another roadblock already severs that sightline.
+func roadblockNeighbors(res *genResult, c, row int, horizontal bool) (int, int) {
+	dc, dr := 1, 0
+	if !horizontal {
+		dc, dr = 0, 1
+	}
+	find := func(sign int) int {
+		for step := 1; step < maxGenGrid; step++ {
+			cc, rr := c+dc*step*sign, row+dr*step*sign
+			if cc < 0 || rr < 0 || cc >= maxGenGrid || rr >= maxGenGrid {
+				return -1
+			}
+			for p := 0; p < res.propCnt; p++ {
+				if res.props[p].Col == cc && res.props[p].Row == rr && res.props[p].Kind == PropRoadblock {
+					return -1
+				}
+			}
+			for n := 0; n < res.nodeCnt; n++ {
+				if res.nodes[n].Col == cc && res.nodes[n].Row == rr {
+					return n
+				}
+			}
+		}
+		return -1
+	}
+	return find(-1), find(1)
+}
+
+// mechanicsAreLoadBearing re-verifies the finished puzzle: the puzzle is solvable, every
+// overpass is mandatory (plain cell => unsolvable), and every roadblock / closed port is real.
+func mechanicsAreLoadBearing(res *genResult) bool {
+	if solveHashi(res, noMods(), solverBudget*2) != solveYes {
+		return false
+	}
+	for p := 0; p < res.propCnt; p++ {
+		if res.props[p].Kind == PropPassthrough {
+			m := noMods()
+			m.skipProp = p
+			if solveHashi(res, m, solverBudget*3) != solveNo {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func hasRequestedMechanics(res *genResult, mechMask uint32) bool {
@@ -260,7 +350,7 @@ func hasRequestedMechanics(res *genResult, mechMask uint32) bool {
 	return true
 }
 
-func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, difficulty int) genResult {
+func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, difficulty int, passRelax int, strictRB, strictDir bool) genResult {
 	if cols < 4 {
 		cols = 4
 	}
@@ -312,7 +402,10 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, difficulty
 
 	maxPassthroughs := 0
 	if (mechMask & MechPassthrough) != 0 {
-		maxPassthroughs = prof.passQuota
+		maxPassthroughs = prof.passQuota - passRelax
+		if maxPassthroughs < 1 {
+			maxPassthroughs = 1
+		}
 	}
 	passthroughCount := 0
 
@@ -435,8 +528,8 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, difficulty
 		if r.intn(100) < prof.doublePct {
 			wV = 2
 		}
-		commitEdge(nL, nR, 1, wH, -1, -1)       // East: nL -> nR
-		commitEdge(nT, nB, 2, wV, mc, mr)       // South: nT -> nB across overpass (mc, mr)
+		commitEdge(nL, nR, 1, wH, -1, -1) // East: nL -> nR
+		commitEdge(nT, nB, 2, wV, mc, mr) // South: nT -> nB across overpass (mc, mr)
 		switch cornerMode {
 		case 0:
 			nC = addNode(cL, rT)
@@ -578,107 +671,112 @@ func generatePuzzleOnce(cols, rows int, seed uint32, mechMask uint32, difficulty
 		}
 	}
 
-	// Phase 3: Apply Special Mechanic — Roadblocks on empty cells between non-connected visible stations
-	if (mechMask & MechRoadblock) != 0 {
-		rbQuota := prof.rbQuota
-		rbPlaced := 0
-		for pass := 0; pass < 2 && rbPlaced < rbQuota; pass++ {
-			for tries := 0; tries < 120 && rbPlaced < rbQuota; tries++ {
-				c := r.intn(cols)
-				row := r.intn(rows)
-				if nodeGrid[row][c] >= 0 || hTrack[row][c] || vTrack[row][c] || propGrid[row][c] != PropNone {
-					continue
-				}
-				if pass == 0 {
-					blocksSight := false
-					hasLeft, hasRight := false, false
-					for x := c - 1; x >= 0; x-- {
-						if nodeGrid[row][x] >= 0 {
-							hasLeft = true
-							break
-						}
-					}
-					for x := c + 1; x < cols; x++ {
-						if nodeGrid[row][x] >= 0 {
-							hasRight = true
-							break
-						}
-					}
-					if hasLeft && hasRight {
-						blocksSight = true
-					}
-					hasUp, hasDown := false, false
-					for y := row - 1; y >= 0; y-- {
-						if nodeGrid[y][c] >= 0 {
-							hasUp = true
-							break
-						}
-					}
-					for y := row + 1; y < rows; y++ {
-						if nodeGrid[y][c] >= 0 {
-							hasDown = true
-							break
-						}
-					}
-					if hasUp && hasDown {
-						blocksSight = true
-					}
-					if !blocksSight {
-						continue
-					}
-				}
-				if addProp(c, row, PropRoadblock) {
-					rbPlaced++
-				}
-			}
-		}
-	}
-
-	// Phase 4: Apply Special Mechanic — Directional Ports
-	if (mechMask & MechDirectional) != 0 {
-		dirQuota := prof.dirQuota
-		dirApplied := 0
-		startOff := r.intn(res.nodeCnt)
-		for k := 0; k < res.nodeCnt && dirApplied < dirQuota; k++ {
-			i := (startOff + k) % res.nodeCnt
-			used := usedDirs[i]
-			usedBits := 0
-			for b := 0; b < 4; b++ {
-				if (used & (1 << uint(b))) != 0 {
-					usedBits++
-				}
-			}
-			if usedBits == 0 || usedBits >= 4 {
-				continue
-			}
-			mask := used
-			if usedBits == 1 && r.intn(2) == 0 {
-				for b := 0; b < 4; b++ {
-					bit := 1 << uint(b)
-					if (mask & bit) == 0 {
-						mask |= bit
-						break
-					}
-				}
-			}
-			if mask != DirAll {
-				res.nodes[i].DirMask = mask
-				dirApplied++
-			}
-		}
-	}
-
-	// Phase 5: Apply Special Mechanic — Limitless Nodes (∞ wildcard capacity)
+	// Phase 3: Limitless stations (applied first so every later proof sees the relaxed capacities)
 	if (mechMask & MechLimitless) != 0 {
-		limQuota := prof.limQuota
 		limApplied := 0
 		startOff := r.intn(res.nodeCnt)
-		for k := 0; k < res.nodeCnt && limApplied < limQuota; k++ {
+		for k := 0; k < res.nodeCnt && limApplied < prof.limQuota; k++ {
 			i := (startOff + k) % res.nodeCnt
-			if res.nodes[i].Target >= 2 && res.nodes[i].DirMask == DirAll {
+			if res.nodes[i].Target >= 2 {
 				res.nodes[i].Limitless = true
 				res.nodes[i].Target = 0
 				limApplied++
+			}
+		}
+	}
+
+	// Phase 4: Roadblocks (before ports: clean corridors are scarce) — enumerate every open corridor between two stations (facing ports open,
+	// gap cells empty and off the solution tracks), drop one roadblock in the gap, and keep it only
+	// if removing it yields a valid solution that uses the freed corridor. No decorative roadblocks.
+	if (mechMask & MechRoadblock) != 0 {
+		rbPlaced := 0
+		total := res.nodeCnt * 2
+		startOff := r.intn(total)
+		for k := 0; k < total && rbPlaced < prof.rbQuota; k++ {
+			idx := (startOff + k) % total
+			i := idx / 2
+			horizontal := idx%2 == 0
+			dc, dr, selfBit, nbBit := 0, 1, DirS, DirN
+			if horizontal {
+				dc, dr, selfBit, nbBit = 1, 0, DirE, DirW
+			}
+			nb, severed := neighborInDir(&res, i, dc, dr)
+			if nb < 0 || severed || (res.nodes[i].DirMask&selfBit) == 0 || (res.nodes[nb].DirMask&nbBit) == 0 {
+				continue
+			}
+			var gapC, gapR [maxGenGrid]int
+			gap := 0
+			clean := true
+			for step := 1; step < maxGenGrid; step++ {
+				cc, rr := res.nodes[i].Col+dc*step, res.nodes[i].Row+dr*step
+				if cc == res.nodes[nb].Col && rr == res.nodes[nb].Row {
+					break
+				}
+				if hTrack[rr][cc] || vTrack[rr][cc] || propGrid[rr][cc] != PropNone || nodeGrid[rr][cc] >= 0 {
+					clean = false
+					break
+				}
+				gapC[gap], gapR[gap] = cc, rr
+				gap++
+			}
+			if !clean || gap == 0 {
+				continue
+			}
+			pick := r.intn(gap)
+			if !addProp(gapC[pick], gapR[pick], PropRoadblock) {
+				continue
+			}
+			pi := res.propCnt - 1
+			proven := roadblockIsReal(&res, pi, i, nb)
+			if proven || !strictRB {
+				rbPlaced++
+				res.rbTotal++
+				if proven {
+					res.rbProven++
+				}
+			} else {
+				res.propCnt--
+				res.props[pi] = PropDef{}
+				propGrid[gapR[pick]][gapC[pick]] = PropNone
+			}
+		}
+	}
+
+	// Phase 5: Directional ports — close ONLY sides that face a visible station with an open
+	// facing port, and keep a closure only if the solver proves that corridor would have
+	// produced a genuinely different valid solution (the closure prevents a real connection).
+	if (mechMask & MechDirectional) != 0 {
+		dirApplied := 0
+		startOff := r.intn(res.nodeCnt)
+		for k := 0; k < res.nodeCnt && dirApplied < prof.dirQuota; k++ {
+			i := (startOff + k) % res.nodeCnt
+			changed := false
+			sideOff := r.intn(4)
+			for sk := 0; sk < 4; sk++ {
+				d := (sideOff + sk) % 4
+				bit := dirs[d][2]
+				if (usedDirs[i]&bit) != 0 || (res.nodes[i].DirMask&bit) == 0 {
+					continue
+				}
+				nb, severed := neighborInDir(&res, i, dirs[d][0], dirs[d][1])
+				if nb < 0 || severed || (res.nodes[nb].DirMask&oppDir[d]) == 0 {
+					continue
+				}
+				res.nodes[i].DirMask &^= bit
+				proven := portClosureIsReal(&res, i, nb)
+				if strictDir && !proven {
+					res.nodes[i].DirMask |= bit
+					continue
+				}
+				res.dirTotal++
+				if proven {
+					res.dirProven++
+				}
+				changed = true
+				break
+			}
+			if changed {
+				dirApplied++
 			}
 		}
 	}

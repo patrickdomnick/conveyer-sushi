@@ -16,7 +16,7 @@ const (
 	ScenePropsOffset       = SceneEdgesOffset + MaxEdges*8
 	SceneTravelersOffset   = ScenePropsOffset + MaxProps*8
 	SceneFloats            = SceneTravelersOffset + MaxTravelers*8 // 1920 floats (7680 bytes)
-	StateFloats            = 32
+	StateFloats            = 36
 	NodeTelemetryFloats    = MaxNodes * 8
 	EdgeTelemetryFloats    = MaxEdges * 8
 	PropTelemetryFloats    = MaxProps * 8
@@ -122,6 +122,9 @@ type TravelerState struct {
 	Scale    float32
 	Glow     float32
 	Phase    float32
+	LaneOff  float32 // smoothed lateral offset (world units) so lane changes glide
+	LaneInit bool
+	HopT     float32 // 0 = idle, 0..1 = progress of a happy hop at a satisfied station
 }
 
 // Engine owns the deterministic, zero-allocation Conveyor Sushi simulation.
@@ -186,6 +189,7 @@ type Engine struct {
 	UndoEvents     int
 	SelectEvents   int
 	CompleteEvents int
+	BounceEvents   int // travelers hopping at satisfied stations (ambient audio tick)
 
 	// Scratch arrays for zero-allocation BFS
 	bfsVisited [MaxNodes]bool
@@ -1226,6 +1230,11 @@ func (e *Engine) syncTravelersPool() {
 		if e.Edges[ei].Count == 1 && e.Travelers[i].Lane != 0 {
 			e.Travelers[i].Lane = 0
 		}
+		// A traveler that was alone on the edge (Lane 0) moves to the NEGATIVE lane when the edge
+		// becomes a double so the new Lane +1 traveler gets its own lane.
+		if e.Edges[ei].Count == 2 && e.Travelers[i].Lane == 0 {
+			e.Travelers[i].Lane = -1
+		}
 		slot := 0
 		if e.Travelers[i].Lane > 0 {
 			slot = 1
@@ -1310,9 +1319,11 @@ func (e *Engine) updateTravelers(dt float32) {
 			if tr.T > 0.72 {
 				tr.T = 0.72
 				tr.Dir = -1.0
+				e.travelerTurned(tr, ed.B, dt)
 			} else if tr.T < 0.28 {
 				tr.T = 0.28
 				tr.Dir = 1.0
+				e.travelerTurned(tr, ed.A, dt)
 			}
 			tr.Scale = 0.72
 		} else {
@@ -1322,9 +1333,11 @@ func (e *Engine) updateTravelers(dt float32) {
 			if tr.T > tMax {
 				tr.T = tMax
 				tr.Dir = -1.0
+				e.travelerTurned(tr, ed.B, dt)
 			} else if tr.T < tMin {
 				tr.T = tMin
 				tr.Dir = 1.0
+				e.travelerTurned(tr, ed.A, dt)
 			}
 			tr.Scale = 1.0
 		}
@@ -1334,18 +1347,37 @@ func (e *Engine) updateTravelers(dt float32) {
 		px := -uz
 		pz := ux
 
-		off := float32(0.0)
+		targetOff := float32(0.0)
 		if ed.Count == 2 {
 			if tr.Lane < 0 {
-				off = -laneOffset
+				targetOff = -laneOffset
 			} else {
-				off = laneOffset
+				targetOff = laneOffset
 			}
 		}
+		if !tr.LaneInit {
+			tr.LaneInit = true
+			tr.LaneOff = targetOff
+		} else {
+			k := dt * 9.0
+			if k > 1 {
+				k = 1
+			}
+			tr.LaneOff += (targetOff - tr.LaneOff) * k
+		}
+		off := tr.LaneOff
 
 		tr.WorldX = na.WorldX + dx*tr.T + px*off
 		tr.WorldZ = na.WorldZ + dz*tr.T + pz*off
 		tr.WorldY = 0.068
+		if tr.HopT > 0 {
+			tr.HopT += dt * 3.6
+			if tr.HopT >= 1 {
+				tr.HopT = 0
+			} else {
+				tr.WorldY += 0.058 * float32(math.Sin(float64(tr.HopT*3.1415927)))
+			}
+		}
 		// Gently lift horizontal travelers over Passthrough overpasses!
 		if ed.HasPassthrough && ed.IsHorizontal {
 			for pi := 0; pi < e.PropCount; pi++ {
@@ -1378,6 +1410,23 @@ func (e *Engine) updateTravelers(dt float32) {
 			tr.Glow = 0.0
 		}
 	}
+}
+
+// travelerTurned is called when a traveler reaches a station plate and reverses. If that station
+// is satisfied, the traveler hops, the station gives a tiny pulse and one ambient bounce tick is
+// emitted (deterministic, zero-allocation).
+func (e *Engine) travelerTurned(tr *TravelerState, node int, dt float32) {
+	if dt <= 0 || tr.HopT > 0 || node < 0 || node >= e.NodeCount {
+		return
+	}
+	if !e.nodeSatisfied(node) {
+		return
+	}
+	tr.HopT = 0.0001
+	if e.Nodes[node].PulseTimer < 0.28 {
+		e.Nodes[node].PulseTimer = 0.28
+	}
+	e.BounceEvents++
 }
 
 func (e *Engine) Step(dt float32) {
@@ -1762,4 +1811,5 @@ func (e *Engine) syncBuffers() {
 	e.State[29] = float32(e.HoveredEdge)
 	e.State[30] = float32(e.Seed & 0xffff)
 	e.State[31] = float32((e.Seed >> 16) & 0xffff)
+	e.State[32] = float32(e.BounceEvents)
 }

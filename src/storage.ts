@@ -10,6 +10,9 @@ export interface ChillProgress {
   completedDailyKeys: string[]; // 'YYYY-MM-DD'
   muted: boolean;
   haptics: boolean;
+  sfx: boolean; // menu: individual effect toggles (in-game there is only the master mute)
+  ambient: boolean;
+  bounceSfx: boolean;
   themeOverride: number | null; // null = Auto (world theme), or 0..3
 }
 
@@ -18,6 +21,9 @@ const DEFAULT_STATE: ChillProgress = {
   completedDailyKeys: [],
   muted: false,
   haptics: true,
+  sfx: true,
+  ambient: true,
+  bounceSfx: true,
   themeOverride: null,
 };
 
@@ -35,6 +41,9 @@ export function loadProgress(): ChillProgress {
         : [],
       muted: Boolean(parsed.muted),
       haptics: parsed.haptics !== false,
+      sfx: parsed.sfx !== false,
+      ambient: parsed.ambient !== false,
+      bounceSfx: parsed.bounceSfx !== false,
       themeOverride:
         typeof parsed.themeOverride === 'number' && parsed.themeOverride >= 0 && parsed.themeOverride <= 3
           ? parsed.themeOverride

@@ -21,6 +21,7 @@
 
       <!-- iOS 26.5+ Native Taptic Engine Switch -->
       <input id="ios-haptic-switch" class="ios-haptic-switch" type="checkbox" switch aria-hidden="true" tabindex="-1" />
+      <label id="ios-haptic-label" class="ios-haptic-label" for="ios-haptic-switch" aria-hidden="true"></label>
 
       <!-- =============================================================== -->
       <!-- 4-ROW START MENU (Floating over live raytraced 3D scene)        -->
@@ -206,8 +207,20 @@
             <button class="hud-icon-btn" type="button" data-close-sheet aria-label="Close">✕</button>
           </div>
           <div class="setting-row">
-            <span>Soundscape</span>
+            <span>Sound (master)</span>
             <button id="btn-settings-audio" class="chip-btn" type="button">On</button>
+          </div>
+          <div class="setting-row">
+            <span>Tap &amp; track effects</span>
+            <button id="btn-settings-sfx" class="chip-btn" type="button">On</button>
+          </div>
+          <div class="setting-row">
+            <span>Ambient music</span>
+            <button id="btn-settings-ambient" class="chip-btn" type="button">On</button>
+          </div>
+          <div class="setting-row">
+            <span>Item bounce sounds</span>
+            <button id="btn-settings-bounce" class="chip-btn" type="button">On</button>
           </div>
           <div class="setting-row">
             <span>Touch Haptics</span>

@@ -18,6 +18,11 @@ func solveFromStoredSolution(t *testing.T, e *Engine) {
 	for ei := 0; ei < e.EdgeCount; ei++ {
 		want := e.Edges[ei].SolutionCount
 		for k := 0; k < want; k++ {
+			if e.Phase == PhaseComplete {
+				// Loose boards (Limitless etc.) may legitimately be completed by an equivalent
+				// alternative solution before every stored edge is placed.
+				return
+			}
 			if !e.CycleEdge(ei) {
 				t.Fatalf("level %d: failed placing solution edge %d (%d/%d), alert=%d", e.LevelID, ei, k+1, want, e.AlertKind)
 			}
@@ -271,5 +276,65 @@ func TestZeroAllocStep(t *testing.T) {
 	})
 	if allocs > 0 {
 		t.Fatalf("Step hot path allocated %.2f times per call; must be 0", allocs)
+	}
+}
+
+func TestDoubleEdgeTravelersUseOppositeLanes(t *testing.T) {
+	var e Engine
+	e.LoadCampaignLevel(2)
+	// Find an edge whose solution weight is 2 (or any edge whose endpoints allow a double).
+	target := -1
+	for ei := 0; ei < e.EdgeCount; ei++ {
+		if e.Edges[ei].SolutionCount == 2 {
+			target = ei
+			break
+		}
+	}
+	if target < 0 {
+		t.Skip("no double-weight solution edge on this level")
+	}
+	if !e.CycleEdge(target) { // single connector -> spawns Lane 0 traveler
+		t.Fatal("could not place first connector")
+	}
+	for i := 0; i < 20; i++ {
+		e.Step(1.0 / 60)
+	}
+	if !e.CycleEdge(target) { // double connector
+		t.Fatal("could not place second connector")
+	}
+	for i := 0; i < 60; i++ {
+		e.Step(1.0 / 60)
+	}
+	var lanes []int
+	var offs []float32
+	for i := 0; i < MaxTravelers; i++ {
+		tr := e.Travelers[i]
+		if tr.Active && tr.EdgeIdx == target {
+			lanes = append(lanes, tr.Lane)
+			offs = append(offs, tr.LaneOff)
+		}
+	}
+	if len(lanes) != 2 {
+		t.Fatalf("double edge must have exactly 2 travelers, got %d", len(lanes))
+	}
+	if lanes[0] == lanes[1] || offs[0]*offs[1] >= 0 {
+		t.Fatalf("both travelers share a lane: lanes=%v offsets=%v", lanes, offs)
+	}
+}
+
+func TestSatisfiedStationsEmitBounceEvents(t *testing.T) {
+	var e Engine
+	e.LoadCampaignLevel(0)
+	for ei := 0; ei < e.EdgeCount; ei++ {
+		for k := 0; k < e.Edges[ei].SolutionCount; k++ {
+			e.CycleEdge(ei)
+		}
+	}
+	before := e.BounceEvents
+	for i := 0; i < 60*12; i++ {
+		e.Step(1.0 / 60)
+	}
+	if e.BounceEvents <= before {
+		t.Fatalf("expected bounce events from travelers at satisfied stations, got %d", e.BounceEvents-before)
 	}
 }

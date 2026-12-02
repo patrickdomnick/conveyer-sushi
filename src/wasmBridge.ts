@@ -267,6 +267,7 @@ export interface AudioEventCounters {
   undoEvents: number;
   selectEvents: number;
   completeEvents: number;
+  bounceEvents: number;
 }
 
 export interface SimSnapshot {
@@ -668,6 +669,7 @@ export class WasmSimulation {
         undoEvents: Math.round(s[25]),
         selectEvents: Math.round(s[26]),
         completeEvents: Math.round(s[27]),
+        bounceEvents: Math.round(s[32] ?? 0),
       },
     };
   }

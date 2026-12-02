@@ -59,7 +59,15 @@ interface StateSnap {
   edges: EdgeSnap[];
   props: PropSnap[];
   progress: { completedCampaignIds: number[]; completedDailyKeys: string[] };
-  audio: { notesScheduled: number; muted: boolean };
+  audio: {
+    notesScheduled: number;
+    muted: boolean;
+    ambientLevel: number;
+    ambientRunning: boolean;
+    hapticTicks: number;
+    bounceTicks: number;
+  };
+  events: { bounceEvents: number };
   renderer: {
     backend: string;
     width: number;
@@ -361,6 +369,78 @@ test('@desktop PC Landscape — Zoomed Framing, Mouse Hover, Corridor Left-Click
   });
   await stepTicks(page, 14);
   await page.screenshot({ path: 'test-results/v1-desktop.png' });
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(badResponses).toEqual([]);
+});
+
+test('@mobile Adaptive soundscape, Taptic label haptics, item bounce & load-bearing mechanics', async ({ page }) => {
+  const { consoleErrors, pageErrors, badResponses } = await bootApp(page);
+
+  // Menu: ambient silent; haptic <label> wired to the iOS switch input
+  const menu = await getState(page);
+  expect(menu.screen).toBe('menu');
+  expect(menu.audio.ambientRunning).toBe(false);
+  expect(await page.evaluate(() => (document.getElementById('ios-haptic-label') as HTMLLabelElement | null)?.htmlFor)).toBe('ios-haptic-switch');
+
+  // Playing: ambient starts quiet and grows with completion
+  await page.evaluate(() => (window as unknown as { __GAME_TEST__: { loadCampaign: (i: number) => void } }).__GAME_TEST__.loadCampaign(4));
+  const start = await getState(page);
+  expect(start.screen).toBe('playing');
+  expect(start.audio.ambientRunning).toBe(true);
+  let lastLevel = start.audio.ambientLevel;
+  const firstLevel = lastLevel;
+  const ticksBefore = start.audio.hapticTicks;
+  for (const e of start.edges) {
+    for (let k = 0; k < e.solutionCount; k++) {
+      await page.evaluate(([a, b]) => (window as unknown as { __GAME_TEST__: { cycleEdge: (x: number, y: number) => boolean } }).__GAME_TEST__.cycleEdge(a, b), [e.a, e.b]);
+      const now = await getState(page);
+      if (now.phase === 'complete') break;
+      expect(now.audio.ambientLevel).toBeGreaterThanOrEqual(lastLevel - 1e-6);
+      lastLevel = now.audio.ambientLevel;
+    }
+  }
+  const done = await getState(page);
+  expect(done.phase).toBe('complete');
+  expect(done.audio.ambientLevel).toBeGreaterThan(firstLevel + 0.4);
+  expect(done.audio.hapticTicks).toBeGreaterThan(ticksBefore);
+
+  // Satisfied stations make travelers hop and tick
+  const bounceBefore = done.events.bounceEvents;
+  await stepTicks(page, 60 * 8);
+  expect((await getState(page)).events.bounceEvents).toBeGreaterThan(bounceBefore);
+
+  // Special mechanics are meaningful on a 8x8 board with everything enabled
+  await page.evaluate(() =>
+    (window as unknown as { __GAME_TEST__: { loadCustom: (o: object) => void } }).__GAME_TEST__.loadCustom({ seed: 777111, cols: 8, rows: 8, theme: 0, mechMask: 15 }),
+  );
+  const st = await getState(page);
+  // Every closed-port station faces a visible station through a port-blocked corridor
+  for (const n of st.nodes.filter((x) => x.dirMask !== 15)) {
+    const blocked = st.edges.some((e) => (e.a === n.index || e.b === n.index) && e.portBlocked);
+    expect(blocked, `node ${n.index} has a closed port that blocks nothing`).toBe(true);
+  }
+  // Every roadblock sits between two stations that share its row/column with nothing else between
+  for (const pr of st.props.filter((p) => p.kind === 'roadblock')) {
+    const rowNodes = st.nodes.filter((n) => n.row === pr.row);
+    const colNodes = st.nodes.filter((n) => n.col === pr.col);
+    const rowOk = rowNodes.some((n) => n.col < pr.col) && rowNodes.some((n) => n.col > pr.col);
+    const colOk = colNodes.some((n) => n.row < pr.row) && colNodes.some((n) => n.row > pr.row);
+    expect(rowOk || colOk, `roadblock (${pr.col},${pr.row}) blocks no corridor`).toBe(true);
+  }
+  // Every overpass is used by BOTH a horizontal and a vertical stored-solution corridor
+  for (const pr of st.props.filter((p) => p.kind === 'passthrough')) {
+    let h = 0;
+    let v = 0;
+    for (const e of st.edges.filter((x) => x.solutionCount > 0)) {
+      const a = st.nodes[e.a];
+      const b = st.nodes[e.b];
+      if (a.row === b.row && a.row === pr.row && pr.col > Math.min(a.col, b.col) && pr.col < Math.max(a.col, b.col)) h++;
+      if (a.col === b.col && a.col === pr.col && pr.row > Math.min(a.row, b.row) && pr.row < Math.max(a.row, b.row)) v++;
+    }
+    expect(h > 0 && v > 0, `overpass (${pr.col},${pr.row}) is not used`).toBe(true);
+  }
 
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);

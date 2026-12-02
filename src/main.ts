@@ -101,6 +101,9 @@ async function bootstrap(): Promise<void> {
   const sound = new SushiSoundscape();
   sound.setMuted(progress.muted);
   sound.setHapticsEnabled(progress.haptics);
+  sound.setSfxEnabled(progress.sfx);
+  sound.setAmbientEnabled(progress.ambient);
+  sound.setBounceEnabled(progress.bounceSfx);
 
   let sim: WasmSimulation;
   let renderer: WebGPURaytracer;
@@ -184,6 +187,7 @@ async function bootstrap(): Promise<void> {
       lastVictoryShown = false;
       refreshStartMenuCopy();
     }
+    sound.setAmbientWanted(next === 'playing' && !document.hidden);
     wakeLoop();
   };
 
@@ -197,13 +201,25 @@ async function bootstrap(): Promise<void> {
       }
       refreshStartMenuCopy();
     } else {
-      if (snap.events.doubleEvents > lastEvents.doubleEvents) sound.playDouble();
-      else if (snap.events.placeEvents > lastEvents.placeEvents) sound.playPlace();
-      if (snap.events.removeEvents > lastEvents.removeEvents) sound.playRemove();
+      // Progress-aware feedback: pitch / haptic richness grow with satisfied / total stations.
+      const prog01 = snap.totalNodes > 0 ? snap.satisfiedCount / snap.totalNodes : 0;
+      if (snap.events.doubleEvents > lastEvents.doubleEvents) sound.playDouble(prog01);
+      else if (snap.events.placeEvents > lastEvents.placeEvents) sound.playPlace(prog01);
+      if (snap.events.removeEvents > lastEvents.removeEvents) sound.playRemove(prog01);
       if (snap.events.blockedEvents > lastEvents.blockedEvents) sound.playBlocked();
-      if (snap.events.satisfyEvents > lastEvents.satisfyEvents) sound.playSatisfy();
+      if (snap.events.satisfyEvents > lastEvents.satisfyEvents) sound.playSatisfy(prog01);
       if (snap.events.undoEvents > lastEvents.undoEvents) sound.playUndo();
-      if (snap.events.selectEvents > lastEvents.selectEvents) sound.playSelect();
+      if (snap.events.selectEvents > lastEvents.selectEvents) {
+        const sel = snap.selectedNodeIdx >= 0 ? snap.nodes[snap.selectedNodeIdx] : undefined;
+        sound.playSelect(sel ? (sel.limitless ? 2 : sel.remaining) : 1);
+      }
+      if (snap.events.bounceEvents > lastEvents.bounceEvents) {
+        sound.playBounce(snap.events.bounceEvents - lastEvents.bounceEvents);
+      }
+    }
+    if (screen === 'playing') {
+      const prog01 = snap.totalNodes > 0 ? snap.satisfiedCount / snap.totalNodes : 0;
+      sound.setIntensity(snap.phase === 'complete' ? 1 : prog01, snap.activeBelts, snap.totalNodes);
     }
     lastEvents = { ...snap.events };
 
@@ -429,6 +445,21 @@ async function bootstrap(): Promise<void> {
       saveProgress(progress);
       sound.setHapticsEnabled(progress.haptics);
     },
+    onToggleSfx: () => {
+      progress = { ...progress, sfx: !progress.sfx };
+      saveProgress(progress);
+      sound.setSfxEnabled(progress.sfx);
+    },
+    onToggleAmbient: () => {
+      progress = { ...progress, ambient: !progress.ambient };
+      saveProgress(progress);
+      sound.setAmbientEnabled(progress.ambient);
+    },
+    onToggleBounce: () => {
+      progress = { ...progress, bounceSfx: !progress.bounceSfx };
+      saveProgress(progress);
+      sound.setBounceEnabled(progress.bounceSfx);
+    },
   });
 
   // Start Menu buttons
@@ -549,7 +580,10 @@ async function bootstrap(): Promise<void> {
     if (!w) return;
     const nodeIdx = sim.beginDrag(w.wx, w.wz);
     draggingNode = nodeIdx >= 0;
+    // pointerdown is not an iOS user-activation event: queue the select haptic for pointerup
+    sound.deferHaptics(ev.pointerType !== 'mouse');
     syncHudImmediate();
+    sound.deferHaptics(false);
     wakeLoop();
   });
 
@@ -577,6 +611,7 @@ async function bootstrap(): Promise<void> {
     if (ev.pointerId !== activePointerId) return;
     ev.preventDefault();
     activePointerId = null;
+    sound.flushDeferredHaptic(); // pointerup grants transient activation → Taptic tick fires
     const wasDrag = draggingNode;
     draggingNode = false;
 
@@ -644,6 +679,7 @@ async function bootstrap(): Promise<void> {
     } else {
       cancelScheduled();
     }
+    sound.setAmbientWanted(screen === 'playing' && !document.hidden);
   });
 
   // Load initial lively showcase board behind the Start Menu (next campaign level!)

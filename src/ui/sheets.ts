@@ -19,6 +19,9 @@ export interface SheetCallbacks {
   onSetThemeOverride: (themeIdx: number | null) => void;
   onToggleAudio: () => void;
   onToggleHaptics: () => void;
+  onToggleSfx: () => void;
+  onToggleAmbient: () => void;
+  onToggleBounce: () => void;
 }
 
 export class SheetManager {
@@ -122,6 +125,18 @@ export class SheetManager {
     });
     document.getElementById('btn-settings-haptics')?.addEventListener('click', () => {
       this.cb.onToggleHaptics();
+      this.renderSettings();
+    });
+    document.getElementById('btn-settings-sfx')?.addEventListener('click', () => {
+      this.cb.onToggleSfx();
+      this.renderSettings();
+    });
+    document.getElementById('btn-settings-ambient')?.addEventListener('click', () => {
+      this.cb.onToggleAmbient();
+      this.renderSettings();
+    });
+    document.getElementById('btn-settings-bounce')?.addEventListener('click', () => {
+      this.cb.onToggleBounce();
       this.renderSettings();
     });
   }
@@ -340,6 +355,18 @@ export class SheetManager {
     if (hapticsBtn) {
       hapticsBtn.textContent = prog.haptics ? 'On' : 'Off';
       hapticsBtn.classList.toggle('is-active', prog.haptics);
+    }
+    const subToggles: Array<[string, boolean]> = [
+      ['btn-settings-sfx', prog.sfx],
+      ['btn-settings-ambient', prog.ambient],
+      ['btn-settings-bounce', prog.bounceSfx],
+    ];
+    for (const [id, on] of subToggles) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.textContent = on ? 'On' : 'Off';
+      el.classList.toggle('is-active', on);
+      el.classList.toggle('is-dimmed', prog.muted);
     }
 
     const themeEl = document.getElementById('settings-theme-group');

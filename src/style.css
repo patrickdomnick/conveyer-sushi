@@ -54,6 +54,17 @@ body {
   pointer-events: none;
 }
 
+/* Programmatic label.click() is the path that fires the iOS Taptic Engine for the switch input */
+.ios-haptic-label {
+  position: fixed;
+  top: -40px;
+  left: -10px;
+  width: 8px;
+  height: 8px;
+  opacity: 0.001;
+  pointer-events: none;
+}
+
 [hidden] {
   display: none !important;
 }
@@ -920,4 +931,9 @@ body {
   font-size: 13px;
   color: var(--ink-muted);
   line-height: 1.45;
+}
+
+/* Sub-toggles look dimmed while the master mute is on */
+.chip-btn.is-dimmed {
+  opacity: 0.45;
 }
