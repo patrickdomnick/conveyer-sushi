@@ -32,7 +32,7 @@ jobs:
           cache: 'pnpm'
 
       - name: Cache pinned Go & TinyGo toolchains
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.local/toolchains
           key: toolchains-${{ runner.os }}-${{ hashFiles('scripts/setup-env.sh') }}
